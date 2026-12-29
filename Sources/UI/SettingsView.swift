@@ -4,14 +4,17 @@ import ServiceManagement
 
 private enum SettingsMetrics {
     static let inset: CGFloat = 24
-    static let sidebar: CGFloat = 182
-    static let row: CGFloat = 44
-    static let heading = Font.system(size: 19, weight: .semibold)
+    static let sidebar: CGFloat = 164
+    static let row: CGFloat = 42
+    static let heading = Font.system(size: 22, weight: .semibold, design: .rounded)
     static let title = Font.system(size: 13, weight: .medium)
+    static let groupTitle = Font.system(size: 14, weight: .semibold)
     static let detail = Font.system(size: 12)
     static let number = Font.system(size: 13, weight: .medium).monospacedDigit()
-    static let fill = Color(nsColor: .controlBackgroundColor)
-    static let hairline = Color(nsColor: .separatorColor).opacity(0.55)
+}
+
+private struct SettingsRule: View {
+    var body: some View { Rectangle().fill(CiFiStyle.line).frame(height: 1).accessibilityHidden(true) }
 }
 
 private struct SettingsGroup<Content: View>: View {
@@ -26,17 +29,12 @@ private struct SettingsGroup<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if !title.isEmpty {
-                Text(title).font(.headline).accessibilityAddTraits(.isHeader)
+                Text(title).font(SettingsMetrics.groupTitle).accessibilityAddTraits(.isHeader)
             }
             VStack(alignment: .leading, spacing: 0) { content() }
                 .padding(.horizontal, 14).padding(.vertical, 4)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(SettingsMetrics.fill, in: RoundedRectangle(cornerRadius: Theme.radius))
-                .overlay {
-                    RoundedRectangle(cornerRadius: Theme.radius)
-                        .strokeBorder(SettingsMetrics.hairline, lineWidth: 0.7)
-                        .allowsHitTesting(false)
-                }
+                .cifiSurface()
         }
     }
 }
@@ -45,24 +43,26 @@ private struct PreferenceRow<Control: View>: View {
     let title: String
     let symbol: String
     let detail: String?
+    let rowHeight: CGFloat
     let control: Control
 
-    init(_ title: String, _ symbol: String, detail: String? = nil,
+    init(_ title: String, _ symbol: String, detail: String? = nil, rowHeight: CGFloat = SettingsMetrics.row,
          @ViewBuilder control: () -> Control) {
         self.title = title
         self.symbol = symbol
         self.detail = detail
+        self.rowHeight = rowHeight
         self.control = control()
     }
 
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: symbol).font(.system(size: 14, weight: .medium))
-                .frame(width: 22).foregroundStyle(Theme.accent).accessibilityHidden(true)
+                .frame(width: 22).foregroundStyle(CiFiStyle.accent).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text(title).font(SettingsMetrics.title)
                 if let detail, !detail.isEmpty {
-                    Text(detail).font(SettingsMetrics.detail).foregroundStyle(.secondary)
+                    Text(detail).font(SettingsMetrics.detail).foregroundStyle(CiFiStyle.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -70,7 +70,7 @@ private struct PreferenceRow<Control: View>: View {
             control
         }
         .padding(.vertical, detail == nil ? 2 : 10)
-        .frame(minHeight: SettingsMetrics.row)
+        .frame(minHeight: rowHeight)
     }
 }
 
@@ -81,14 +81,14 @@ private struct ConnectionLabel: View {
         HStack(spacing: 9) {
             Image(systemName: model.isConnected ? "antenna.radiowaves.left.and.right" : "antenna.radiowaves.left.and.right.slash")
                 .font(.system(size: 18, weight: .medium))
-                .foregroundStyle(model.isConnected ? Theme.accent : Color.secondary)
+                .foregroundStyle(model.isConnected ? CiFiStyle.teal : CiFiStyle.muted)
                 .frame(width: 35, height: 35)
-                .background(.quaternary, in: RoundedRectangle(cornerRadius: 9))
+                .background(model.isConnected ? CiFiStyle.teal.opacity(0.11) : CiFiStyle.inset, in: RoundedRectangle(cornerRadius: CiFiStyle.fieldRadius, style: .continuous))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(model.deviceLabel ?? L("随身 Wi-Fi", "Mobile Wi-Fi"))
-                    .font(SettingsMetrics.title).lineLimit(1)
-                Text(model.statusText).font(SettingsMetrics.detail).foregroundStyle(.secondary)
+                Text(model.deviceLabel ?? model.snapshot?.name ?? L("随身 Wi-Fi", "Mobile Wi-Fi"))
+                    .font(SettingsMetrics.groupTitle).lineLimit(1)
+                Text(model.statusText).font(SettingsMetrics.detail).foregroundStyle(CiFiStyle.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }.accessibilityElement(children: .combine)
@@ -100,32 +100,54 @@ struct SettingsView: View {
     @State private var confirmingReset = false
     @State private var hoveredPage: SettingsSection?
     @FocusState private var focusedPage: SettingsSection?
+    @Namespace private var sidebarMotion
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 8) {
-                    Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 37, height: 37)
-                        .accessibilityHidden(true)
-                    Text("CiFi").font(.system(size: 21, weight: .bold, design: .rounded))
-                }.padding(.horizontal, 15).padding(.top, 20)
-                VStack(spacing: 3) {
+                    Image(nsImage: NSApp.applicationIconImage).resizable().interpolation(.high)
+                        .frame(width: 43, height: 43).accessibilityHidden(true)
+                    (Text("Ci") + Text("Fi").foregroundColor(CiFiStyle.accent))
+                        .font(.system(size: 25, weight: .bold, design: .rounded))
+                        .tracking(-0.7).accessibilityLabel("CiFi")
+                }
+                .padding(.leading, 6).padding(.top, 20).padding(.bottom, 22)
+                VStack(spacing: 4) {
                     ForEach(SettingsSection.allCases, id: \.self) { section in
+                        if section == .about {
+                            Spacer(minLength: 14)
+                            SettingsRule().padding(.horizontal, 8).padding(.bottom, 7)
+                        }
                         let active = section == model.section
                         Button { model.section = section } label: {
-                            HStack(spacing: 9) {
-                                Image(systemName: section.symbol).font(.system(size: 15, weight: .medium))
-                                    .foregroundStyle(active ? Theme.accent : Color.secondary)
+                            HStack(spacing: 10) {
+                                Image(systemName: section.symbol)
+                                    .font(.system(size: 15, weight: .medium))
+                                    .foregroundStyle(active ? CiFiStyle.accent : CiFiStyle.secondary)
                                     .frame(width: 22).accessibilityHidden(true)
-                                Text(section.title).font(.system(size: 13, weight: active ? .semibold : .regular))
+                                Text(section.title)
+                                    .font(.system(size: 14, weight: active ? .semibold : .medium))
+                                    .foregroundStyle(active ? CiFiStyle.accent : CiFiStyle.ink)
+                                    .lineLimit(1)
                             }
-                            .padding(.horizontal, 10).frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
-                            .background(active ? Theme.accent.opacity(0.15) :
-                                            Color.primary.opacity(hoveredPage == section ? 0.06 : 0),
-                                        in: RoundedRectangle(cornerRadius: 9))
+                            .padding(.horizontal, 11)
+                            .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .background {
+                            if active {
+                                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                    .fill(CiFiStyle.selection)
+                                    .matchedGeometryEffect(id: "selection", in: sidebarMotion)
+                                    .transition(.identity)
+                            } else if hoveredPage == section {
+                                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                    .fill(CiFiStyle.inset)
+                            }
+                        }
                         .focused($focusedPage, equals: section)
                         .accessibilityAddTraits(active ? .isSelected : [])
                         .onHover { hovering in
@@ -134,7 +156,7 @@ struct SettingsView: View {
                         }
                     }
                 }
-                .padding(.horizontal, 10).padding(.top, 10)
+                .animation(reduceMotion ? nil : .smooth(duration: 0.22), value: model.section)
                 .onMoveCommand { direction in
                     let sections = SettingsSection.allCases
                     guard let current = sections.firstIndex(of: focusedPage ?? model.section),
@@ -145,11 +167,11 @@ struct SettingsView: View {
                         model.section = sections[next]
                     }
                 }
-                Spacer(minLength: 0)
             }
+            .padding(.horizontal, 12).padding(.bottom, 14)
             .frame(width: SettingsMetrics.sidebar)
-            .background(.regularMaterial)
-            Rectangle().fill(SettingsMetrics.hairline).frame(width: 1).accessibilityHidden(true)
+            .background(CiFiStyle.navigation)
+            Rectangle().fill(CiFiStyle.line).frame(width: 1).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 0) {
                 if model.section != .about {
                     HStack {
@@ -166,16 +188,18 @@ struct SettingsView: View {
                             .font(SettingsMetrics.detail)
                         }
                     }
-                    .padding([.horizontal, .top], SettingsMetrics.inset).padding(.bottom, 4)
+                    .padding(.horizontal, SettingsMetrics.inset).padding(.top, 20).padding(.bottom, 3)
                 }
                 if model.section == .about {
                     about
+                } else if model.section == .menu {
+                    MenuPreferences(model: model)
                 } else {
                     ScrollView {
-                        VStack(alignment: .leading, spacing: Theme.gap) {
+                        VStack(alignment: .leading, spacing: CiFiStyle.gap) {
                             switch model.section {
                             case .general: general
-                            case .menu: MenuPreferences(model: model)
+                            case .menu: EmptyView()
                             case .device: DeviceLoginView(model: model)
                             case .refresh: refresh
                             case .notifications: NotificationPreferences(model: model)
@@ -190,9 +214,10 @@ struct SettingsView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(Color.primary.opacity(0.028)).background(Color(nsColor: .windowBackgroundColor))
+            .background(CiFiStyle.canvas)
         }
-        .tint(Theme.accent)
+        .tint(CiFiStyle.accent)
+        .foregroundStyle(CiFiStyle.ink)
         .frame(minWidth: 660, idealWidth: 760, minHeight: 480, idealHeight: 540)
         .alert(L("恢复默认设置？", "Restore default settings?"), isPresented: $confirmingReset) {
             Button(L("取消", "Cancel"), role: .cancel) {}
@@ -221,7 +246,7 @@ struct SettingsView: View {
                         SMAppService.openSystemSettingsLoginItems()
                     }.buttonStyle(.link).padding(.bottom, 8)
                 }
-                Divider()
+                SettingsRule()
                 PreferenceRow(L("流量单位", "Traffic units"), "arrow.up.arrow.down") {
                     Picker(L("流量单位", "Traffic units"), selection: $model.preferences.unit) {
                         ForEach(TrafficUnit.allCases, id: \.self) { Text($0.title).tag($0) }
@@ -236,7 +261,7 @@ struct SettingsView: View {
         Group {
             SettingsGroup(L("设备轮询", "Device polling")) {
                 interval(L("面板展开时", "Panel open"), value: $model.preferences.openInterval, range: 1...10, step: 1)
-                Divider()
+                SettingsRule()
                 interval(L("面板关闭时", "Panel closed"), value: $model.preferences.closedInterval, range: 10...300, step: 5)
             }
             SettingsGroup {
@@ -251,31 +276,34 @@ struct SettingsView: View {
 
     private func interval(_ title: String, value: Binding<Double>,
                           range: ClosedRange<Double>, step: Double) -> some View {
-        VStack(spacing: 10) {
-            HStack {
+        VStack(spacing: 12) {
+            HStack(spacing: 8) {
+                Image(systemName: range.lowerBound == 1 ? "menubar.rectangle" : "moon")
+                    .font(.system(size: 14, weight: .medium)).frame(width: 22)
+                    .foregroundStyle(CiFiStyle.accent).accessibilityHidden(true)
                 Text(title).font(SettingsMetrics.title)
                 Spacer()
                 let number = Int(value.wrappedValue)
-                Text(L("\(number) 秒", "\(number) s")).font(SettingsMetrics.number).foregroundStyle(Theme.accent)
+                Text(L("\(number) 秒", "\(number) s")).font(SettingsMetrics.number).foregroundStyle(CiFiStyle.accent)
                 Stepper(title, value: value, in: range, step: step).labelsHidden()
             }
             Slider(value: value, in: range, step: step) { Text(title) }
                 .labelsHidden().accessibilityValue(Text(L("\(Int(value.wrappedValue)) 秒", "\(Int(value.wrappedValue)) seconds")))
-        }.padding(.vertical, 14)
+        }.padding(.vertical, 19)
     }
 
     private var about: some View {
         VStack(spacing: 8) {
             Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 100, height: 100)
                 .accessibilityHidden(true)
-            Text("CiFi").font(.system(size: 30, weight: .bold, design: .rounded))
-            Text("See your signal.").font(.title3).foregroundStyle(.secondary)
+            (Text("Ci") + Text("Fi").foregroundColor(CiFiStyle.accent)).font(.system(size: 30, weight: .bold, design: .rounded))
+            Text("See your signal.").font(.title3).foregroundStyle(CiFiStyle.secondary)
             let version = updateVersionLabel(model.updater.currentVersion)
             let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
             Text(L("版本 \(version)", "Version \(version)") + (build.map { L("（\($0)）", " (\($0))") } ?? ""))
-                .foregroundStyle(.secondary).font(SettingsMetrics.detail).padding(.top, 9)
+                .foregroundStyle(CiFiStyle.secondary).font(SettingsMetrics.detail).padding(.top, 9)
             Text(L("随身 Wi-Fi 管理工具", "Mobile Wi-Fi management"))
-                .foregroundStyle(.secondary).font(SettingsMetrics.detail)
+                .foregroundStyle(CiFiStyle.secondary).font(SettingsMetrics.detail)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -298,14 +326,14 @@ private struct SoftwareUpdates: View {
                 } else {
                     Image(systemName: warning ? "exclamationmark.triangle" : "arrow.down.app")
                         .font(.system(size: 16, weight: .medium)).frame(width: 22)
-                        .foregroundStyle(warning ? Color.orange : Theme.accent)
+                        .foregroundStyle(warning ? CiFiStyle.orange : CiFiStyle.accent)
                         .accessibilityHidden(true)
                 }
                 VStack(alignment: .leading, spacing: 3) {
                     Text("CiFi " + updateVersionLabel(updater.currentVersion))
                         .font(SettingsMetrics.number)
                     Text(status)
-                        .font(SettingsMetrics.detail).foregroundStyle(.secondary)
+                        .font(SettingsMetrics.detail).foregroundStyle(CiFiStyle.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .accessibilityElement(children: .combine)
@@ -319,14 +347,14 @@ private struct SoftwareUpdates: View {
                     }
             }
             .padding(.vertical, 10)
-            Divider()
+            SettingsRule()
             HStack(spacing: 12) {
                 Toggle(isOn: $updater.automaticChecks) {
                     Text(L("自动检查更新", "Check automatically")).frame(maxWidth: .infinity, alignment: .leading)
                 }
                     .accessibilityIdentifier("automatic-update-checks")
                     .help(L("在后台检查 GitHub 上的新版本。", "Check GitHub for new releases in the background."))
-                Divider().frame(height: 20)
+                Rectangle().fill(CiFiStyle.line).frame(width: 1, height: 20)
                 Toggle(isOn: $updater.includeBeta) {
                     Text(L("接收 Beta 版", "Include betas")).frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -336,7 +364,7 @@ private struct SoftwareUpdates: View {
             .font(SettingsMetrics.title)
             .frame(minHeight: SettingsMetrics.row)
             .disabled(updater.working)
-            Divider()
+            SettingsRule()
             let silent = L("静默更新", "Silent updates")
             PreferenceRow(silent, "moon", detail: L("后台发现新版本时自动安装并重启 CiFi。", "Automatically install background updates and relaunch CiFi.")) {
                 Toggle(silent, isOn: $updater.silentInstall)
@@ -401,51 +429,90 @@ private struct MenuPreferences: View {
     @State private var order: [MenuField] = []
 
     var body: some View {
-        SettingsGroup {
-            HStack(spacing: 12) {
-                Text(L("菜单栏预览", "Menu bar preview")).font(SettingsMetrics.title)
-                Spacer()
-                Image(nsImage: model.menuImage)
-                    .renderingMode(.template).resizable().scaledToFit()
-                    .frame(maxWidth: 280, maxHeight: 22, alignment: .trailing)
-                    .accessibilityLabel(L("当前菜单栏内容", "Current menu bar items"))
-            }.frame(minHeight: SettingsMetrics.row)
-            Divider()
-            HStack {
-                Text(L("显示模式", "Display mode")).font(SettingsMetrics.title)
-                Spacer()
-                Picker(L("显示模式", "Display mode"), selection: $model.preferences.compact) {
-                    Text(L("紧凑", "Compact")).tag(true)
-                    Text(L("完整", "Full")).tag(false)
-                }.labelsHidden().pickerStyle(.segmented).frame(width: 190)
-            }.frame(minHeight: SettingsMetrics.row)
-        }
-        SettingsGroup(L("显示项目", "Shown items")) {
-            List {
-                ForEach(order, id: \.self) { field in
-                    HStack(spacing: 9) {
-                        Image(systemName: "line.3.horizontal")
-                            .foregroundStyle(.tertiary).help(L("拖动排序", "Drag to reorder"))
-                        Image(systemName: field.symbol).foregroundStyle(Theme.accent)
-                            .frame(width: 22).accessibilityHidden(true)
-                        Text(field.title).font(SettingsMetrics.title)
-                        Spacer(minLength: 0)
-                        Toggle(field.title, isOn: visibility(field)).labelsHidden()
-                            .disabled(model.preferences.fields == [field])
-                    }
-                    .frame(minHeight: 34)
-                    .listRowInsets(EdgeInsets())
-                    .accessibilityAction(named: Text(L("上移", "Move up"))) { move(field, offset: -1) }
-                    .accessibilityAction(named: Text(L("下移", "Move down"))) { move(field, offset: 1) }
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(spacing: 0) {
+                HStack {
+                    Text(L("菜单栏预览", "Menu bar preview")).font(SettingsMetrics.title)
+                    Spacer(minLength: 6)
+                    Picker(L("显示模式", "Display mode"), selection: $model.preferences.compact) {
+                        Text(L("紧凑", "Compact")).tag(true)
+                        Text(L("完整", "Full")).tag(false)
+                    }.labelsHidden().pickerStyle(.segmented).fixedSize()
                 }
-                .onMove(perform: reorder)
+                .padding(.bottom, 12)
+                let image = model.menuImage
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) {
+                        Text("\(Int(image.size.width)) pt")
+                            .font(SettingsMetrics.number).foregroundStyle(CiFiStyle.secondary)
+                            .help(L("菜单栏图像宽度", "Status image width"))
+                        Spacer(minLength: 0)
+                        status(image)
+                    }
+                    status(image)
+                    ScrollView(.horizontal) { status(image) }
+                }
+                .padding(.horizontal, 14).frame(maxWidth: .infinity, minHeight: 42, alignment: .trailing)
+                .background(CiFiStyle.inset, in: RoundedRectangle(cornerRadius: CiFiStyle.fieldRadius, style: .continuous))
             }
-            .listStyle(.plain).scrollContentBackground(.hidden)
-            .environment(\.defaultMinListRowHeight, 38)
-            .frame(height: CGFloat(MenuField.allCases.count) * 39 + 8)
-            .onAppear { syncOrder() }
-            .onChange(of: model.preferences.fields) { _, _ in syncOrder() }
+            .padding(14).cifiSurface()
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text(L("显示项目", "Shown items")).font(SettingsMetrics.groupTitle)
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    Label(L("拖动排序", "Drag to reorder"), systemImage: "arrow.up.arrow.down")
+                        .font(SettingsMetrics.detail).foregroundStyle(CiFiStyle.muted)
+                }
+                GeometryReader { proxy in
+                    let usable = (proxy.size.height - 14) / CGFloat(MenuField.allCases.count)
+                    let rowHeight = min(44, max(33, floor(usable)))
+                    List {
+                        ForEach(order, id: \.self) { field in
+                            HStack(spacing: 10) {
+                                Image(systemName: "line.3.horizontal")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(CiFiStyle.muted)
+                                    .frame(width: 16).accessibilityHidden(true)
+                                Image(systemName: field.symbol)
+                                    .font(.system(size: 14, weight: .medium))
+                                    .foregroundStyle(field == .upload ? CiFiStyle.teal : CiFiStyle.accent)
+                                    .frame(width: 22).accessibilityHidden(true)
+                                Text(field.title).font(SettingsMetrics.title)
+                                Spacer(minLength: 0)
+                                Toggle(field.title, isOn: visibility(field)).labelsHidden()
+                                    .disabled(model.preferences.fields == [field])
+                            }
+                            .frame(minHeight: rowHeight - 2)
+                            .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8))
+                            .listRowBackground(Color.clear)
+                            .listRowSeparatorTint(CiFiStyle.line)
+                            .accessibilityAction(named: Text(L("上移", "Move up"))) { move(field, offset: -1) }
+                            .accessibilityAction(named: Text(L("下移", "Move down"))) { move(field, offset: 1) }
+                        }
+                        .onMove(perform: reorder)
+                    }
+                    .listStyle(.plain).scrollContentBackground(.hidden)
+                    .environment(\.defaultMinListRowHeight, rowHeight)
+                    .padding(.vertical, 4)
+                }
+                .frame(maxHeight: CGFloat(MenuField.allCases.count) * 44 + 14)
+                .cifiSurface()
+            }
         }
+        .frame(maxHeight: .infinity, alignment: .top)
+        .toggleStyle(.switch)
+        .padding(.horizontal, SettingsMetrics.inset)
+        .padding(.top, 12).padding(.bottom, 18)
+        .onAppear { syncOrder() }
+        .onChange(of: model.preferences.fields) { _, _ in syncOrder() }
+    }
+
+    private func status(_ image: NSImage) -> some View {
+        Image(nsImage: image)
+            .renderingMode(.template)
+            .fixedSize()
+            .accessibilityLabel(image.accessibilityDescription ?? L("当前菜单栏内容", "Current menu bar items"))
     }
 
     private func syncOrder() {
@@ -486,8 +553,8 @@ private struct NotificationPreferences: View {
         }
         SettingsGroup {
             ForEach(AlertKind.allCases, id: \.self) { kind in
-                if kind != AlertKind.allCases.first { Divider() }
-                PreferenceRow(kind.title, kind.symbol) {
+                if kind != AlertKind.allCases.first { SettingsRule() }
+                PreferenceRow(kind.title, kind.symbol, rowHeight: 39) {
                     threshold(for: kind)
                         .disabled(!model.preferences.enabledAlerts.contains(kind))
                         .foregroundStyle(model.preferences.enabledAlerts.contains(kind) ? .primary : .secondary)
@@ -576,11 +643,11 @@ struct DeviceLoginView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Theme.gap) {
+        VStack(alignment: .leading, spacing: CiFiStyle.gap) {
             connection
             if let error = model.errorText, !error.isEmpty {
                 Label(error, systemImage: "exclamationmark.triangle")
-                    .font(SettingsMetrics.detail).foregroundStyle(.orange)
+                    .font(SettingsMetrics.detail).foregroundStyle(CiFiStyle.orange)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if !changed && model.canLogin && (!model.isConnected || updatingPassword) {
@@ -626,7 +693,7 @@ struct DeviceLoginView: View {
                 .disabled(changed || model.address.isEmpty)
                 .help(L("在浏览器中管理设备或修改密码", "Manage the device or change the password in your browser"))
             }.padding(.vertical, 10)
-            Divider()
+            SettingsRule()
             HStack {
                 Text(L("管理地址", "Management address")).font(SettingsMetrics.title)
                 Spacer()
@@ -637,7 +704,7 @@ struct DeviceLoginView: View {
                     Text(L("自动识别", "Automatic")).tag(false)
                     Text(L("手动", "Manual")).tag(true)
                 }
-                .labelsHidden().pickerStyle(.segmented).frame(width: 190, alignment: .trailing)
+                .labelsHidden().pickerStyle(.segmented).fixedSize()
             }.frame(minHeight: SettingsMetrics.row)
             HStack(spacing: 10) {
                 if manual {
@@ -653,7 +720,7 @@ struct DeviceLoginView: View {
                         .lineLimit(1).truncationMode(.middle).help(model.address)
                 } else {
                     Text(L("自动获取网关", "Detect gateway automatically"))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(CiFiStyle.secondary)
                 }
                 Spacer(minLength: 0)
                 Button(L("测试连接", "Test Connection"), action: test)
@@ -668,7 +735,7 @@ struct DeviceLoginView: View {
             VStack(alignment: .leading, spacing: 12) {
                 if let id = model.fingerprint, !id.isEmpty {
                     HStack(alignment: .firstTextBaseline) {
-                        Text(termsURL?.scheme == "https" ? L("证书指纹", "Certificate") : L("设备标识", "Device ID")).font(SettingsMetrics.detail).foregroundStyle(.secondary)
+                        Text(termsURL?.scheme == "https" ? L("证书指纹", "Certificate") : L("设备标识", "Device ID")).font(SettingsMetrics.detail).foregroundStyle(CiFiStyle.secondary)
                         Text(displayID(id)).font(.system(size: 12, design: .monospaced)).help(id)
                             .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                     }
@@ -677,7 +744,7 @@ struct DeviceLoginView: View {
                     Label(L("此设备使用未加密的 HTTP。请仅在可信网络中登录。",
                             "This device uses unencrypted HTTP. Sign in only on a trusted network."),
                           systemImage: "exclamationmark.triangle").font(SettingsMetrics.detail)
-                        .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        .foregroundStyle(CiFiStyle.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 SecureField(L("管理密码", "Management password"), text: $password)
                     .textFieldStyle(.roundedBorder).controlSize(.large).focused($passwordFocused)
@@ -701,7 +768,7 @@ struct DeviceLoginView: View {
                             .toggleStyle(.checkbox).disabled(!trusted || !save)
                     } else {
                         Text(L("仅本次登录，不保存密码。", "Sign in once without saving the password."))
-                            .font(SettingsMetrics.detail).foregroundStyle(.secondary)
+                            .font(SettingsMetrics.detail).foregroundStyle(CiFiStyle.secondary)
                     }
                     Spacer(minLength: 0)
                     if updatingPassword {
@@ -723,7 +790,7 @@ struct DeviceLoginView: View {
                     Toggle(title, isOn: Binding(get: { model.preferences.autoLogin }, set: model.setAutoLogin)).labelsHidden()
                         .disabled(changed || !model.isTrusted || !hasIdentity)
                 }
-                Divider()
+                SettingsRule()
             }
             HStack(spacing: 10) {
                 if model.hasPassword {

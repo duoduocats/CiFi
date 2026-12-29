@@ -40,6 +40,7 @@ private final class LocalFixture: URLProtocol {
     @MainActor static func main() async throws {
         try await testUpdateReleases()
         try await testUpdateManager()
+        testStatusLayout()
         try testDecoder()
         try testTraffic()
         try testControls()

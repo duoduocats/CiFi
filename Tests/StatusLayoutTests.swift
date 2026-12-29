@@ -1,0 +1,85 @@
+import AppKit
+
+@MainActor func testStatusLayout() {
+    var sample = DeviceSnapshot(network: "5G", signalBars: 4, battery: 86, charging: false,
+                                temperature: 37, todayBytes: 2_400_000_000)
+    let rates = SpeedSample(date: .now, down: 3_800_000, up: 703_000)
+    let slow = SpeedSample(date: .now, down: 0, up: 0)
+    let high = SpeedSample(date: .now, down: 999_900, up: 1_200_000_000)
+    func render(_ fields: [MenuField], compact: Bool = false, speed: SpeedSample? = nil,
+                unit: TrafficUnit = .decimal) -> NSImage {
+        var p = Preferences()
+        p.fields = fields
+        p.compact = compact
+        p.unit = unit
+        return StatusImage.draw(sample, speed: speed, preferences: p)
+    }
+    func alpha(_ image: NSImage, _ scale: Int) -> [Int] {
+        let rep = image.representations.first { $0.pixelsHigh == 18 * scale } as! NSBitmapImageRep
+        precondition(image.isTemplate && rep.pixelsWide == Int(image.size.width) * scale)
+        return (0..<rep.pixelsWide).map { x in
+            (0..<rep.pixelsHigh).reduce(0) { total,y in
+                total + Int((rep.colorAt(x:x,y:y)?.alphaComponent ?? 0) * 255)
+            }
+        }
+    }
+
+    let defaults: [MenuField] = [.signal, .network, .battery]
+    let full = render(defaults)
+    let compact = render(defaults,compact:true)
+    precondition(full.size == NSSize(width:83,height:18))
+    precondition(compact.size == NSSize(width:61,height:18))
+    precondition(render(defaults,compact:true) === compact, "No redraw when menu content is unchanged")
+    precondition(render([.network,.signal,.battery]).size == full.size)
+    precondition(render([.signal,.battery,.network]).size.width > full.size.width)
+    precondition(render([.signal,.upload,.network]).size.width > render([.signal,.network]).size.width,
+                 "Temporarily missing rates must not join items the user moved apart")
+    for mode in [false,true] {
+        var last = [0,0]
+        for level in 0...4 {
+            sample.signalBars = level
+            let icon = render([.signal,.network],compact:mode)
+            precondition(icon.accessibilityDescription?.contains("\(level) / 4") == true)
+            for scale in 1...2 {
+                let values = alpha(icon,scale)
+                let coverage = values.reduce(0,+)
+                precondition(coverage > last[scale-1], "Each additional lit bar must be visible")
+                last[scale-1] = coverage
+                precondition(values.first == 0 && values.last == 0)
+            }
+        }
+        let base = mode ? compact : full
+        for generation in ["2G","3G","4G","5G"] {
+            for value in [0,1,9,10,87,99,100] {
+                for charging in [true,false] {
+                    sample.network = generation
+                    sample.battery = value
+                    sample.charging = charging
+                    let menu = render(defaults,compact:mode)
+                    let description = menu.accessibilityDescription ?? ""
+                    precondition(menu.size == base.size && description.contains(generation) && description.contains("\(value)%"))
+                }
+            }
+        }
+        let pair = [MenuField.upload,.download]
+        for unit in TrafficUnit.allCases {
+            let first = render(pair,compact:mode,speed:rates,unit:unit)
+            let reversed = render(pair.reversed(),compact:mode,speed:rates,unit:unit)
+            precondition(first.size == reversed.size && first.accessibilityDescription != reversed.accessibilityDescription)
+            precondition(first.size == render(pair,compact:mode,speed:high,unit:unit).size)
+            precondition(first.size == render(pair,compact:mode,speed:slow,unit:unit).size)
+            precondition(first.accessibilityDescription?.contains(unit.format(rates.down,rate:true)) == true)
+            precondition((first.size.width < 70) == mode)
+        }
+    }
+    sample.network = "5G NSA"
+    precondition(render(defaults).accessibilityDescription?.contains("5G NSA") == true)
+    sample.network = nil
+    precondition(render(defaults).size == render([.signal,.battery]).size)
+    sample.network = "5G"
+    sample.signalBars = nil
+    precondition(render(defaults).size == render([.network,.battery]).size)
+    sample = DeviceSnapshot()
+    precondition(render(defaults).accessibilityDescription == "CiFi")
+    print("Menu layout passed: 83/61 pt, 1x/2x, 0–4 bars, standalone fields, order, units and stable digits")
+}

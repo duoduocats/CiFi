@@ -5,12 +5,6 @@ enum Language {
 }
 func L(_ zh:String, _ en:String) -> String { Language.chinese ? zh : en }
 
-enum Theme {
-    static let accent = Color.accentColor
-    static let gap: CGFloat = 12
-    static let radius: CGFloat = 12
-}
-
 struct RadioInfo: Equatable, Sendable {
     var technology: String
     var rsrp, rsrq, sinr, rssi: Double?

@@ -8,6 +8,7 @@ import Combine
     private var item:NSStatusItem!
     private var settingsWindow:NSWindow?
     private var updates:AnyCancellable?
+    private var needsStatusDraw = false
     private var updateNotice:AnyCancellable?
     private var updateBadge:(source:NSImage, image:NSImage)?
 
@@ -45,7 +46,7 @@ import Combine
             model.preferences.manualAddress=ep.url.absoluteString
         }
         model.presentDevice={ [weak self] in self?.settings() }
-        updates=model.objectWillChange.receive(on:DispatchQueue.main).sink { [weak self] in self?.drawStatus() }
+        updates=model.objectWillChange.sink { [weak self] in self?.scheduleStatusDraw() }
         drawStatus()
         model.start()
         let updater=model.updater
@@ -53,7 +54,7 @@ import Combine
             guard let self, !self.model.busy else {return false}
             return !background || (!self.popover.isShown && self.settingsWindow == nil)
         }
-        updateNotice=updater.objectWillChange.receive(on:DispatchQueue.main).sink { [weak self] in self?.drawStatus() }
+        updateNotice=updater.objectWillChange.sink { [weak self] in self?.scheduleStatusDraw() }
         let restored=UpdateHealth.restoredVersion(arguments:args,bundleURL:Bundle.main.bundleURL)
         updater.start(restored:restored)
         if args.contains("--update-work") {
@@ -86,6 +87,17 @@ import Combine
         updateBadge = (source, image)
         return image
     }
+    // A single device refresh publishes several related values. Render only
+    // their final state, without introducing a timer or delaying interaction.
+    private func scheduleStatusDraw() {
+        guard !needsStatusDraw else { return }
+        needsStatusDraw = true
+        DispatchQueue.main.async { [weak self] in
+            self?.needsStatusDraw = false
+            self?.drawStatus()
+        }
+    }
+
     private func drawStatus(){
         let image=statusImage()
         guard let button=item.button else {return}
@@ -94,8 +106,11 @@ import Combine
         if let release=model.updater.available {
             label += L(" · CiFi \(release.version) 可更新", " · CiFi \(release.version) available")
         }
-        button.toolTip="CiFi · "+label
-        button.setAccessibilityLabel("CiFi · "+label)
+        let description = "CiFi · " + label
+        if button.toolTip != description {
+            button.toolTip = description
+            button.setAccessibilityLabel(description)
+        }
     }
     @objc private func toggle(){
         if popover.isShown {popover.performClose(nil);return}

@@ -1,24 +1,34 @@
 import AppKit
 import CoreText
 
-/// All dimensions are points in an 18 pt template. Two backing scales keep
-/// rounded strokes sharp when the status item moves between displays.
+/// Coordinates are in points from the bottom-left of the 18 pt menu template.
+/// The two-character label uses the otherwise empty corner over the shorter bars.
+enum RadioLayout {
+    static func height(_ index: Int) -> CGFloat { [3, 4, 6, 14][index] }
+    static func canCombine(_ name: String) -> Bool {
+        ["2G", "3G", "4G", "5G", "NR"].contains(name.uppercased())
+    }
+}
+
 @MainActor enum StatusImage {
     private static let height: CGFloat = 18
     private static var cache: (parts: [Part], compact: Bool, image: NSImage)?
 
     private enum Part: Equatable {
-        case bars(Int), network(String), battery(Int, Bool?)
-        case upload(String), download(String), temperature(String), today(String)
+        case bars(Int), network(String), radio(String, Int), battery(Int, Bool?)
+        case upload(String), download(String), duplex(String, String, upFirst: Bool)
+        case temperature(String), today(String)
 
         func width(compact: Bool) -> CGFloat {
             switch self {
             case .bars: return 15
             case .network(let name): return name.count <= 3 ? (compact ? 19 : 20) : (compact ? 34 : 48)
-            case .battery: return compact ? 49 : 57
-            case .upload, .download: return compact ? 59 : 74
+            case .radio: return compact ? 20 : 22
+            case .battery: return compact ? 35 : 54
+            case .duplex: return 55
+            case .upload, .download: return compact ? 55 : 69
             case .temperature: return compact ? 32 : 41
-            case .today: return compact ? 54 : 66
+            case .today: return compact ? 49 : 62
             }
         }
 
@@ -26,6 +36,10 @@ import CoreText
             switch self {
             case .bars(let level): return L("蜂窝信号 \(level) / 4", "Cellular signal \(level) of 4")
             case .network(let name): return name
+            case .radio(let name, let level): return name + ", " + Part.bars(level).description
+            case .duplex(let up, let down, let upFirst):
+                let pair = [Part.upload(up).description, Part.download(down).description]
+                return (upFirst ? pair : pair.reversed()).joined(separator: ", ")
             case .battery(let value, let charging):
                 let power = charging == true ? L("，充电中", ", charging") : ""
                 return L("设备电量 \(value)%", "Device battery \(value)%") + power
@@ -39,7 +53,7 @@ import CoreText
 
     static func draw(_ snapshot: DeviceSnapshot?, speed: SpeedSample?, preferences: Preferences) -> NSImage {
         let compact = preferences.compact
-        let parts: [Part] = preferences.fields.compactMap { field in
+        let fields: [Part?] = preferences.fields.map { field in
             guard let device = snapshot else { return nil }
             switch field {
             case .signal:
@@ -73,8 +87,28 @@ import CoreText
             }
         }
 
+        // Use the configured order so missing telemetry in a middle slot cannot
+        // unexpectedly regroup the two neighbours during a refresh.
+        var parts: [Part] = []
+        var previous: Part?
+        for field in fields {
+            defer { previous = field }
+            guard let field else { continue }
+            switch (previous, field) {
+            case (.bars(let bars), .network(let name)), (.network(let name), .bars(let bars)):
+                if RadioLayout.canCombine(name) {
+                    parts[parts.count - 1] = .radio(name, bars)
+                } else { parts.append(field) }
+            case (.upload(let up), .download(let down)) where compact:
+                parts[parts.count - 1] = .duplex(up, down, upFirst: true)
+            case (.download(let down), .upload(let up)) where compact:
+                parts[parts.count - 1] = .duplex(up, down, upFirst: false)
+            default: parts.append(field)
+            }
+        }
+
         if let cache, cache.compact == compact && cache.parts == parts { return cache.image }
-        let gap: CGFloat = compact ? 3 : 5
+        let gap: CGFloat = compact ? 4 : 5
         let width: CGFloat = parts.isEmpty ? 18 :
             parts.reduce(2) { $0 + $1.width(compact: compact) } + CGFloat(parts.count - 1) * gap
         let size = NSSize(width: width, height: height)
@@ -109,25 +143,60 @@ import CoreText
     }
 
     private static func draw(_ part: Part, width: CGFloat, compact: Bool, scale: CGFloat, in c: CGContext) {
-        func label(_ text: String, after left: CGFloat = 0, bold: Bool = false) {
-            let display = compact ? text.replacingOccurrences(of: " ", with: "") : text
-            let font = NSFont.monospacedDigitSystemFont(ofSize: compact ? 11.5 : 12.5,
-                                                       weight: bold ? .semibold : .medium)
-            let value = NSAttributedString(string: display, attributes: [.font: font, .foregroundColor: NSColor.black])
-            let line = CTLineCreateWithAttributedString(value)
+        func text(_ content: String, x: CGFloat, y: CGFloat, span: CGFloat,
+                  size: CGFloat, weight: NSFont.Weight, alignedLeft: Bool = false) {
+            let font = NSFont.monospacedDigitSystemFont(ofSize: size, weight: weight)
+            let line = CTLineCreateWithAttributedString(NSAttributedString(
+                string: content, attributes: [.font: font, .foregroundColor: NSColor.black]))
             let box = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
             guard box.width > 0, box.height > 0 else { return }
-            let factor = min(1, (width - left) / box.width)
-            let x = left + (width - left - box.width * factor) / 2
-            let y = (height - font.capHeight) / 2
-            c.translateBy(x: (x * scale).rounded() / scale, y: (y * scale).rounded() / scale)
-            c.scaleBy(x: factor, y: 1)
+            let fit = min(1, span / box.width)
+            let left = x + (alignedLeft ? 0 : (span - box.width * fit) / 2)
+            c.saveGState()
+            c.translateBy(x: (left * scale).rounded() / scale,
+                          y: ((y - font.capHeight / 2) * scale).rounded() / scale)
+            c.scaleBy(x: fit, y: 1)
             c.textMatrix = .identity
             c.textPosition = .init(x: -box.minX, y: 0)
             CTLineDraw(line, c)
+            c.restoreGState()
+        }
+
+        func label(_ value: String, after left: CGFloat = 0, bold: Bool = false) {
+            text(compact ? value.replacingOccurrences(of: " ", with: "") : value,
+                 x: left, y: height / 2, span: width - left,
+                 size: compact ? 11.5 : 12.5, weight: bold ? .semibold : .medium)
+        }
+
+        func rate(_ value: String, up: Bool, center: CGFloat) {
+            let y = center + (up ? 3 : -3)
+            c.setLineWidth(1.25)
+            c.move(to: .init(x: 3.5, y: 2 * center - y))
+            c.addLine(to: .init(x: 3.5, y: y))
+            c.move(to: .init(x: 1, y: center))
+            c.addLine(to: .init(x: 3.5, y: y))
+            c.addLine(to: .init(x: 6, y: center))
+            c.strokePath()
+            text(value.replacingOccurrences(of: " ", with: ""), x: 9, y: center, span: width - 9,
+                 size: 9.3, weight: .semibold, alignedLeft: true)
         }
 
         switch part {
+        case .radio(let name, let level):
+            // Leave a device pixel before the leading numeral at 1×. Its
+            // antialiased edge can extend beyond the optical glyph bounds.
+            let inset: CGFloat = compact && scale == 1 ? 0.5 : 0
+            text(name, x: inset, y: 13, span: compact ? 14 : 16, size: compact ? 10.2 : 10.8, weight: .bold)
+            for i in 0..<4 {
+                let x = CGFloat(i * (compact ? 5 : 6)) + (compact && i == 3 ? 1 : 0)
+                let rect = CGRect(x: x, y: 1, width: 4, height: RadioLayout.height(i))
+                c.setAlpha(i < level ? 1 : 0.3)
+                c.addPath(CGPath(roundedRect: rect, cornerWidth: 1, cornerHeight: 1, transform: nil))
+                c.fillPath()
+            }
+        case .duplex(let up, let down, let upFirst):
+            rate(up, up: true, center: upFirst ? 13.5 : 4.5)
+            rate(down, up: false, center: upFirst ? 4.5 : 13.5)
         case .bars(let level):
             for i in 0..<4 {
                 let rect = CGRect(x: 4 * i, y: 3, width: 3, height: (i + 1) * 3)
@@ -138,9 +207,32 @@ import CoreText
         case .network(let name):
             label(name, bold: true)
         case .battery(let value, let charging):
-            let length: CGFloat = compact ? 17 : 20
-            battery(value, charging: charging == true, width: length, in: c)
-            label("\(value)%", after: length + 5)
+            if compact {
+                // Keep the percentage inside the outline. The cap changes into a bolt
+                // during charging without affecting the width of the status item.
+                c.setLineWidth(1.1)
+                c.addPath(CGPath(roundedRect: CGRect(x: 0.5, y: 1.5, width: 29, height: 15),
+                                 cornerWidth: 4, cornerHeight: 4, transform: nil))
+                c.strokePath()
+                if charging == true {
+                    c.move(to: CGPoint(x: 34.5, y: 15))
+                    c.addLine(to: CGPoint(x: 30.75, y: 8))
+                    c.addLine(to: CGPoint(x: 32.8, y: 8))
+                    c.addLine(to: CGPoint(x: 31.4, y: 3))
+                    c.addLine(to: CGPoint(x: 35, y: 10))
+                    c.addLine(to: CGPoint(x: 33, y: 10))
+                    c.closePath()
+                    c.fillPath()
+                } else {
+                    c.addPath(CGPath(roundedRect: CGRect(x: 31, y: 6.5, width: 2, height: 5),
+                                     cornerWidth: 1, cornerHeight: 1, transform: nil))
+                    c.fillPath()
+                }
+                text("\(value)%", x: 2, y: 9, span: 26, size: 11, weight: .semibold)
+            } else {
+                battery(value, charging: charging == true, width: 18, in: c)
+                text("\(value)%", x: 24, y: 9, span: 30, size: 12.5, weight: .medium, alignedLeft: true)
+            }
         case .temperature(let text):
             label(compact ? text.replacingOccurrences(of: "°C", with: "°") : text)
         case .today(let text):
