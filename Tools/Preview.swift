@@ -16,10 +16,17 @@ struct Preview {
         snapshot.carrier = L("示例运营商", "Sample Carrier")
         snapshot.network = "5G"
         snapshot.signalBars = 4
-        snapshot.battery = 86
+        snapshot.battery = 69
         snapshot.charging = true
         snapshot.temperature = 38.5
         snapshot.clients = 3
+        snapshot.clientReport = .available(ClientList(connected: [
+            NetworkClient(mac: "02:00:00:00:00:01", name: "Studio Mac", ip: "192.0.2.10"),
+            NetworkClient(mac: "02:00:00:00:00:02", name: L("客厅平板", "Living Room Tablet"), ip: "192.0.2.11"),
+            NetworkClient(mac: "02:00:00:00:00:03", name: nil, ip: nil)
+        ], otherLeases: [
+            NetworkClient(mac: "02:00:00:00:00:04", name: "Ethernet", ip: "192.0.2.12")
+        ]))
         snapshot.sessionBytes = 683_300_000
         snapshot.todayBytes = 2_361_600_000
         snapshot.monthBytes = 18_563_000_000
@@ -82,6 +89,9 @@ struct Preview {
                             output: output, name: "panel-\(name)-\(suffix)",
                             dark: dark, width: 350, fixedHeight: nil, scale: 2)
             }
+            try capture(DevicePanel(model: model, settings: {}, quit: {}, showClients: true),
+                        output: output, name: "panel-clients-\(suffix)",
+                        dark: dark, width: 350, fixedHeight: nil, scale: 2)
             for section in SettingsSection.allCases {
                 model.section = section
                 for small in [false, true] {

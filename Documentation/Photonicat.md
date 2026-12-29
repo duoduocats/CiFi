@@ -32,13 +32,17 @@
 | GET /login | 校验 Photonicat 2 标题、表单路径及密码输入字段，提取隐藏的 csrf_token，不跟随任意跳转 |
 | POST /login | 表单见上文。HTTPS 连接必须与用户确认的证书一致。成功跳回根路径，使用同一临时会话 GET / 读取 csrf-token 标签 |
 | GET /api/v1/dashboard.json | 默认完整对象。model 是名称，openwrt_version 是系统固件，firmware_version 为 MCU 版本。uptime 可为本地化字符串。connection 是链路类型，carrier、cell_tech、modem_mode 用于识别蜂窝网络，isp_name 表示运营商 |
-| 同上，设备状态 | charge_percent 或 battery_soc 是百分比；on_charging 是充电状态；board_temperature 是主板摄氏温度；wifi_clients_count 为 Wi-Fi 终端数，不把 DHCP 历史租约当在线人数。modem_signal_strength 为蜂窝百分比，按厂商 20、40、60、80 四个门槛映射为格数 |
+| 同上，设备状态 | 电量优先取 charge_percent，缺失或超出 0–100 时回退到 battery_soc。电池填充由百分比决定，on_charging 只影响独立的闪电标记。board_temperature 是主板摄氏温度；wifi_clients_count 为 Wi-Fi 终端数，不把 DHCP 历史租约当在线人数。modem_signal_strength 为蜂窝百分比，按厂商 20、40、60、80 四个门槛映射为格数 |
 | 同上，网络与速率 | wifi_interfaces 中可用 AP 的 ssid、local_wan_ip 或 wan_ip、wan_ipv6，及 down_speed、up_speed（字节/秒）。设备端已从计数器计算速度，无测速下载。显示局域网用户合计速率，不能推断单台 Mac 的用量 |
+| GET /api/v1/lan_clients.json | 仅面板打开时读取，最短间隔 5 秒。按 devices[].mac 去重，name 和 ip 为可选字段。只有 wifi 为 true 才计入 Wi-Fi 在线数。无租约的在线终端仍显示 MAC。其他租约单列，无法确认是否在线。 |
+| GET /api/v1/wifi_clients.json | 兼容没有 LAN 表的固件，使用 devices 数组或文档中的 clients 数组。此接口只返回 Wi-Fi 关联终端，固件可能缓存 60 秒。明细读取失败时保留仪表盘数字，30 秒后可重试。 |
 | GET /api/v1/data_stats.json?network_type=mobile | today_used、month_used 为设备统计的蜂窝字节数。请求不能省略 network_type。只在面板、菜单栏流量或流量提醒需要时获取，最小 30 秒间隔 |
 | GET /api/v1/modem/basic.json | 每次需要时最小 20 秒间隔。modem_serving_info 包含技术、PCI 与 Cell ID；modem_network_info 提供制式及频段；modem_serving_quality 或 modem_cell_signal_details 按 SINR (dB)、RSRQ (dB)、RSRP (dBm) 读取。第四项可能是 SRXLEV，不能作 RSSI。cell_carrier_info 仅解析明确的活动载波。NSA 未提供两套读数时仅展示实际服务小区 |
 | GET /api/v1/system/board.json | 可选。系统 model、release.version 作为补充。接口失败不阻断电量和信号显示 |
 | GET /modem | 仅核对该固件界面是否引用模式写接口。没有对应表单时不提供模式控制 |
 | POST /logout | 空 JSON 对象并沿用会话防伪头。退出时清除本地会话，离线时不能保证设备端注销 |
+
+终端明细按[厂商列表实现](https://github.com/photonicat/pcat-manager-web/blob/af93fe22f70f0ea71680c8068fd62d63237d440c/app/app.py#L2683-L2705)和[旧固件接口](https://github.com/photonicat/pcat-manager-web/blob/af93fe22f70f0ea71680c8068fd62d63237d440c/app/app.py#L2777-L2828)解析。列表可用时，以去重后的实际关联数为准。设备名、IP、MAC 仅留在内存，不记录到日志和设置，也不向列表中的终端发送探测请求。
 
 ### 控制边界
 

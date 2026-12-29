@@ -72,6 +72,36 @@ import AppKit
             precondition((first.size.width < 70) == mode)
         }
     }
+    // A charging indicator must not change the level shown inside the cell.
+    // Check the actual template pixels so a fixed "full" artwork fails the test.
+    for scale in 1...2 {
+        let body = 17 * scale
+        var previous = -1
+        for value in [0, 10, 25, 50, 69, 75, 90, 100] {
+            let unpowered = StatusImage.batteryIcon(value, charging: false)
+            let powered = StatusImage.batteryIcon(value, charging: true)
+            let panel = alpha(powered, scale)
+            let other = alpha(unpowered, scale)
+            precondition(panel.prefix(body) == other.prefix(body) && panel != other)
+            let coverage = panel.prefix(body).reduce(0,+)
+            precondition(coverage > previous)
+            previous = coverage
+
+            sample.battery = value
+            sample.charging = true
+            let regular = alpha(render([.battery]), scale)
+            precondition(regular.dropFirst(scale).prefix(panel.count).elementsEqual(panel))
+            precondition(regular.first == 0 && regular.last == 0)
+            if value == 69 {
+                // Sample the actual fill, excluding the outline and terminal.
+                let rep = powered.representations.first { $0.pixelsHigh == 18 * scale } as! NSBitmapImageRep
+                let fill = (2 * scale ..< 15 * scale).reduce(CGFloat.zero) { total,x in
+                    total + (rep.colorAt(x:x,y:9 * scale)?.alphaComponent ?? 0)
+                }
+                precondition(abs(fill / CGFloat(13 * scale) - 0.69) < 0.01)
+            }
+        }
+    }
     sample.network = "5G NSA"
     precondition(render(defaults).accessibilityDescription?.contains("5G NSA") == true)
     sample.network = nil

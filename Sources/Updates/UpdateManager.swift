@@ -94,7 +94,7 @@ struct LocalUpdate: UpdateApplying {
     }
 
     init(preview: Bool = false, defaults: UserDefaults = .standard,
-         version: String = Bundle.main.infoDictionary?["CiFiReleaseVersion"] as? String ?? "0.1.0-beta.3",
+         version: String = Bundle.main.infoDictionary?["CiFiReleaseVersion"] as? String ?? "0.1.0-beta.4",
          target: URL = Bundle.main.bundleURL,
          client: any ReleaseSource = GitHubUpdateClient(), installer: any UpdateApplying = LocalUpdate()) {
         self.defaults = preview ? nil : defaults

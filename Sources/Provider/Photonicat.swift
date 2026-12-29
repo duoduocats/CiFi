@@ -16,6 +16,8 @@ actor Photonicat: DeviceProvider {
     private var firmware: String?
     private var lastBoard: Date?
     private var modemPageVerified = false
+    private var clientEndpoint = PhotonicatDecoder.ClientEndpoint.lan
+    private var clientCache: (report: ClientReport, until: Date)?
 
     init(_ endpoint: Endpoint) { transport=Transport(endpoint) }
     #if TESTING
@@ -77,7 +79,38 @@ actor Photonicat: DeviceProvider {
         catch DeviceError.malformed { return nil }
     }
 
-    func read(details:Bool, traffic:Bool) async throws -> DeviceSnapshot {
+    // A failed optional read never turns an old list into a fresh online count.
+    // Only fall back on unsupported firmware/payloads. A transport failure
+    // should not cost a second request or switch to the less current endpoint.
+    private func clientReport() async throws -> ClientReport {
+        if let cache = clientCache, cache.until > Date() { return cache.report }
+        var report = ClientReport.unavailable
+        do {
+            if clientEndpoint == .lan {
+                do {
+                    let data = try await get(clientEndpoint.rawValue)
+                    if let list = PhotonicatDecoder.clients(data, from: .lan) {
+                        report = .available(list)
+                    }
+                } catch DeviceError.unsupported {}
+            }
+            if report == .unavailable {
+                let data = try await get(PhotonicatDecoder.ClientEndpoint.wifi.rawValue)
+                if let list = PhotonicatDecoder.clients(data, from: .wifi) {
+                    clientEndpoint = .wifi
+                    report = .available(list)
+                }
+            }
+        } catch let error as DeviceError where [.unreachable, .unsupported, .malformed, .expired].contains(error) {
+            // Wait for the next dashboard to establish session health.
+        }
+        try Task.checkCancellation()
+        let interval = report == .unavailable ? 30 : clientEndpoint.refreshInterval
+        clientCache = (report, Date().addingTimeInterval(interval))
+        return report
+    }
+
+    func read(details:Bool, traffic:Bool, clients:Bool = false) async throws -> DeviceSnapshot {
         let dashboard=try await get("/api/v1/dashboard.json")
         let now=Date()
         var stats, modem, board: Data?
@@ -104,6 +137,7 @@ actor Photonicat: DeviceProvider {
         var snapshot: DeviceSnapshot
         do { snapshot=try PhotonicatDecoder.decode(dashboard:dashboard,stats:stats,modem:modem,board:board) }
         catch { throw DeviceError.malformed }
+        if clients { snapshot.clientReport = try await clientReport() }
         if stats != nil {totals=(snapshot.todayBytes,snapshot.monthBytes)}
         if let lastStats, now.timeIntervalSince(lastStats)<90, Calendar.current.isDate(lastStats,inSameDayAs:now) {
             snapshot.todayBytes=totals?.0

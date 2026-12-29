@@ -5,7 +5,7 @@ import Network
 /// Ignore unknown fields. Responses may also contain SIM identifiers and passwords.
 enum PhotonicatDecoder {
     enum Failure: Error { case invalidDashboard }
-    private typealias Object = [String: Any]
+    typealias Object = [String: Any]
 
     static func decode(dashboard: Data, stats: Data?, modem: Data?, board: Data?) throws -> DeviceSnapshot {
         guard let data = object(dashboard),
@@ -75,14 +75,14 @@ enum PhotonicatDecoder {
         return result
     }
 
-    private static func object(_ data: Data?) -> Object? {
+    static func object(_ data: Data?) -> Object? {
         guard let data, data.count <= 1_048_576,
               let json = try? JSONSerialization.jsonObject(with: data) as? Object,
               json["error"] == nil, !["error","failed"].contains(json["status"] as? String ?? "") else { return nil }
         return json
     }
 
-    private static func text(_ value: Any?) -> String? {
+    static func text(_ value: Any?) -> String? {
         guard let raw = value as? String, raw.utf8.count <= 512,
               !raw.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else { return nil }
         let value = raw.trimmingCharacters(in: .whitespaces)
@@ -101,11 +101,11 @@ enum PhotonicatDecoder {
         guard let n = value as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() else { return nil }
         return UInt64(n.stringValue)
     }
-    private static func bool(_ value: Any?) -> Bool? {
+    static func bool(_ value: Any?) -> Bool? {
         guard let n = value as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID() else { return nil }
         return n.boolValue
     }
-    private static func ipv4(_ s: String) -> String? { IPv4Address(s) == nil ? nil : s }
+    static func ipv4(_ s: String) -> String? { IPv4Address(s) == nil ? nil : s }
 
     // The dashboard supplies localized, rounded text, not a boot timestamp.
     private static func uptime(_ value: Any?) -> TimeInterval? {

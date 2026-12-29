@@ -13,6 +13,7 @@ enum RadioLayout {
 @MainActor enum StatusImage {
     private static let height: CGFloat = 18
     private static var cache: (parts: [Part], compact: Bool, image: NSImage)?
+    private static var batteryCache: (level: Int, charging: Bool, image: NSImage)?
 
     private enum Part: Equatable {
         case bars(Int), network(String), radio(String, Int), battery(Int, Bool?)
@@ -111,6 +112,36 @@ enum RadioLayout {
         let gap: CGFloat = compact ? 4 : 5
         let width: CGFloat = parts.isEmpty ? 18 :
             parts.reduce(2) { $0 + $1.width(compact: compact) } + CGFloat(parts.count - 1) * gap
+        let image = template(width: width) { c, scale in
+            if parts.isEmpty { brand(in: c) }
+            c.translateBy(x: 1, y: 0)
+            for part in parts {
+                let span = part.width(compact: compact)
+                c.saveGState()
+                draw(part, width: span, compact: compact, scale: scale, in: c)
+                c.restoreGState()
+                c.translateBy(x: span + gap, y: 0)
+            }
+        }
+        image.accessibilityDescription = parts.isEmpty ? "CiFi" : parts.map(\.description).joined(separator: ", ")
+        cache = (parts, compact, image)
+        return image
+    }
+
+    // Use the same proportional cell in the panel and menu. Charging is an
+    // independent indicator and must never change or obscure the measured fill.
+    static func batteryIcon(_ value: Int, charging: Bool?) -> NSImage {
+        let active = charging == true
+        if let cached = batteryCache, cached.level == value, cached.charging == active { return cached.image }
+        let icon = template(width: 24) { c, _ in
+            battery(value, charging: active, in: c)
+        }
+        icon.accessibilityDescription = Part.battery(value, charging).description
+        batteryCache = (value, active, icon)
+        return icon
+    }
+
+    private static func template(width: CGFloat, draw: (CGContext, CGFloat) -> Void) -> NSImage {
         let size = NSSize(width: width, height: height)
         let image = NSImage(size: size)
         for scale: CGFloat in [1, 2] {
@@ -122,23 +153,13 @@ enum RadioLayout {
             c.setStrokeColor(CGColor(gray: 0, alpha: 1))
             c.setLineJoin(.round)
             c.setLineCap(.round)
-            if parts.isEmpty { brand(in: c) }
-            c.translateBy(x: 1, y: 0)
-            for part in parts {
-                let span = part.width(compact: compact)
-                c.saveGState()
-                draw(part, width: span, compact: compact, scale: scale, in: c)
-                c.restoreGState()
-                c.translateBy(x: span + gap, y: 0)
-            }
+            draw(c, scale)
             guard let pixels = c.makeImage() else { continue }
             let rep = NSBitmapImageRep(cgImage: pixels)
             rep.size = size
             image.addRepresentation(rep)
         }
         image.isTemplate = true
-        image.accessibilityDescription = parts.isEmpty ? "CiFi" : parts.map(\.description).joined(separator: ", ")
-        cache = (parts, compact, image)
         return image
     }
 
@@ -230,8 +251,8 @@ enum RadioLayout {
                 }
                 text("\(value)%", x: 2, y: 9, span: 26, size: 11, weight: .semibold)
             } else {
-                battery(value, charging: charging == true, width: 18, in: c)
-                text("\(value)%", x: 24, y: 9, span: 30, size: 12.5, weight: .medium, alignedLeft: true)
+                battery(value, charging: charging == true, in: c)
+                text("\(value)%", x: 25, y: 9, span: 28, size: 12.5, weight: .medium, alignedLeft: true)
             }
         case .temperature(let text):
             label(compact ? text.replacingOccurrences(of: "°C", with: "°") : text)
@@ -258,16 +279,13 @@ enum RadioLayout {
         }
     }
 
-    private static func battery(_ value: Int, charging: Bool, width: CGFloat, in c: CGContext) {
+    private static func battery(_ value: Int, charging: Bool, in c: CGContext) {
+        let width: CGFloat = 17
         c.setLineWidth(1)
-        c.setAlpha(0.74)
+        c.setAlpha(0.8)
         c.addPath(CGPath(roundedRect: CGRect(x: 0.5, y: 3.5, width: width - 1, height: 11),
                          cornerWidth: 2.8, cornerHeight: 2.8, transform: nil))
         c.strokePath()
-        c.move(to: CGPoint(x: width + 1, y: 7))
-        c.addCurve(to: CGPoint(x: width + 1, y: 11),
-                   control1: CGPoint(x: width + 3.2, y: 7.5), control2: CGPoint(x: width + 3.2, y: 10.5))
-        c.fillPath()
         c.setAlpha(1)
         if value > 0 {
             let fill = max(1, (width - 4) * CGFloat(value) / 100)
@@ -276,23 +294,26 @@ enum RadioLayout {
                              cornerWidth: radius, cornerHeight: radius, transform: nil))
             c.fillPath()
         }
+        terminal(after: width, charging: charging, in: c)
+    }
+
+    private static func terminal(after width: CGFloat, charging: Bool, in c: CGContext) {
+        c.saveGState()
+        c.translateBy(x: width + 1, y: 0)
         if charging {
-            // Clear a narrow halo so the bolt also reads against a full battery.
-            let bolt = CGMutablePath()
-            let x = width / 2
-            bolt.addLines(between: [CGPoint(x:x + 2, y:16), CGPoint(x:x - 4, y:8.4),
-                                    CGPoint(x:x, y:8.4), CGPoint(x:x - 2, y:2),
-                                    CGPoint(x:x + 4, y:10.2), CGPoint(x:x, y:10.2)])
-            bolt.closeSubpath()
-            c.saveGState()
-            c.setBlendMode(.clear)
-            c.setLineWidth(2)
-            c.addPath(bolt)
-            c.strokePath()
-            c.restoreGState()
-            c.addPath(bolt)
-            c.fillPath()
+            c.move(to: .init(x: 4.3, y: 15))
+            c.addLine(to: .init(x: 0, y: 8))
+            c.addLine(to: .init(x: 2, y: 8))
+            c.addLine(to: .init(x: 0.8, y: 3))
+            c.addLine(to: .init(x: 5, y: 10))
+            c.addLine(to: .init(x: 3, y: 10))
+            c.closePath()
+        } else {
+            c.addPath(CGPath(roundedRect: CGRect(x: 0, y: 6.5, width: 2, height: 5),
+                             cornerWidth: 1, cornerHeight: 1, transform: nil))
         }
+        c.fillPath()
+        c.restoreGState()
     }
 
     // A fixed monochrome mark distinguishes the lack of a device reading

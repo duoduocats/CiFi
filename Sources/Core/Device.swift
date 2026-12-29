@@ -70,7 +70,7 @@ enum DeviceDiscovery {
 protocol DeviceProvider: AnyObject, Sendable {
     func identify() async throws -> DeviceIdentity
     func login(password:String, confirmed:DeviceIdentity) async throws
-    func read(details:Bool, traffic:Bool) async throws -> DeviceSnapshot
+    func read(details:Bool, traffic:Bool, clients:Bool) async throws -> DeviceSnapshot
     func capabilities() async -> DeviceCapabilities
     func perform(_ action:DeviceAction) async throws
     func logout() async

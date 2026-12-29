@@ -97,7 +97,20 @@ struct DevicePanel: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
 
-    private enum Section: Hashable { case signal, network }
+    private enum Section: Hashable { case clients, signal, network }
+
+    init(model: AppModel, settings: @escaping () -> Void, quit: @escaping () -> Void, showClients: Bool = false) {
+        self.model = model
+        self.settings = settings
+        self.quit = quit
+        _section = State(initialValue: showClients ? .clients : nil)
+    }
+
+    private func toggle(_ key: Section) {
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
+            section = section == key ? nil : key
+        }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -136,6 +149,7 @@ struct DevicePanel: View {
         .foregroundStyle(CiFiStyle.ink)
         .tint(CiFiStyle.accent)
         .background(CiFiStyle.canvas.opacity(reduceTransparency || contrast == .increased ? 1 : 0.84))
+        .onDisappear { if section == .clients { section = nil } }
         .onChange(of: model.address) { _, _ in section = nil; pending = nil }
         .onChange(of: model.isConnected) { _, connected in
             if !connected { section = nil; pending = nil }
@@ -209,6 +223,11 @@ struct DevicePanel: View {
                 liveMetrics(device)
                 controls
                 feedback
+                let clientSummary = device.connectedCount.map { L("Wi-Fi · \($0) 台", "Wi-Fi · \($0)") } ?? ""
+                disclosure(.clients, L("在线设备", "Connected devices"), icon: "laptopcomputer.and.iphone",
+                           summary: clientSummary) {
+                    clientDetails(device.clientReport)
+                }
                 let radios = device.radios.filter { radio in
                     RadioMetric.allCases.contains { $0.reading(radio)?.isFinite == true } ||
                         [radio.band, radio.pci, radio.cellID, radio.mode, radio.aggregation].contains { nonempty($0) != nil }
@@ -305,7 +324,7 @@ struct DevicePanel: View {
         let battery = device.battery.flatMap { (0...100).contains($0) ? $0 : nil }
         let temperature = device.temperature.flatMap { $0.isFinite ? $0 : nil }
         let bars = device.signalBars.flatMap { (0...4).contains($0) ? $0 : nil }
-        if bars != nil || strength != nil || battery != nil || device.charging != nil || temperature != nil || device.clients != nil {
+        if bars != nil || strength != nil || battery != nil || device.charging != nil || temperature != nil || device.connectedCount != nil {
             HStack(spacing: 8) {
                 if let bars {
                     Group {
@@ -335,14 +354,12 @@ struct DevicePanel: View {
                 }
                 if let battery {
                     Spacer(minLength: 0)
-                    let symbol = device.charging == true ? "battery.100percent.bolt" :
-                        "battery.\(Int((Double(battery) / 25).rounded()) * 25)percent"
                     let charge = device.charging.map { $0 ? L("充电中", "Charging") : L("未充电", "Not charging") }
                     let description = [L("设备电量", "Device battery"), "\(battery)%", charge].compactMap { $0 }.joined(separator: " ")
                     HStack(spacing: 4) {
-                        Image(systemName: symbol)
+                        Image(nsImage: StatusImage.batteryIcon(battery, charging: device.charging))
+                            .renderingMode(.template)
                             .foregroundStyle(device.charging == true ? PanelStyle.up : CiFiStyle.secondary)
-                            .font(.system(size: 16))
                         Text("\(battery)%")
                     }
                     .accessibilityElement(children: .ignore).accessibilityLabel(description).help(description)
@@ -355,11 +372,16 @@ struct DevicePanel: View {
                     Label("\(PanelStyle.decimal(temperature))°C", systemImage: "thermometer.medium")
                         .help(L("设备温度", "Device temperature"))
                 }
-                if let count = device.clients, count >= 0 {
+                if let count = device.connectedCount {
                     Spacer(minLength: 0)
-                    Label(String(count), systemImage: "laptopcomputer.and.iphone")
-                        .accessibilityLabel(L("已连接 \(count) 台终端", "\(count) connected devices"))
-                        .help(L("已连接终端", "Connected devices"))
+                    Button { toggle(.clients) } label: {
+                        Label(String(count), systemImage: "laptopcomputer.and.iphone")
+                            .foregroundStyle(section == .clients ? CiFiStyle.accent : CiFiStyle.ink)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(PanelPressStyle())
+                    .accessibilityLabel(L("Wi-Fi 在线设备 \(count) 台", "\(count) connected Wi-Fi devices"))
+                    .help(L("查看在线设备", "Show connected devices"))
                 }
             }
             .font(PanelStyle.detail.monospacedDigit())
@@ -368,6 +390,57 @@ struct DevicePanel: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .overlay(alignment: .top) { PanelStyle.rule }
             .padding(.horizontal, PanelStyle.inset + 2)
+        }
+    }
+
+    @ViewBuilder private func clientDetails(_ report: ClientReport) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            switch report {
+            case .notRequested:
+                HStack {
+                    ProgressView().controlSize(.small)
+                    Text(L("正在读取设备列表…", "Loading devices…"))
+                }
+            case .unavailable:
+                Label(L("暂时无法读取设备明细", "Device details unavailable"), systemImage: "info.circle")
+            case .available(let list):
+                if list.connected.isEmpty {
+                    Text(L("当前没有设备连接 Wi-Fi", "No devices connected to Wi-Fi"))
+                } else {
+                    clientRows(list.connected)
+                }
+                if !list.otherLeases.isEmpty {
+                    PanelStyle.rule
+                    Text(L("其他 DHCP 租约 · 在线状态未知", "Other DHCP leases · Status unknown"))
+                        .font(PanelStyle.caption.weight(.semibold))
+                    clientRows(list.otherLeases)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .font(PanelStyle.caption)
+        .foregroundStyle(CiFiStyle.secondary)
+        .padding(11)
+        .cifiSurface(radius: CiFiStyle.fieldRadius)
+    }
+
+    private func clientRows(_ clients: [NetworkClient]) -> some View {
+        ForEach(clients) { client in
+            if client.id != clients.first?.id { PanelStyle.rule }
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(verbatim: client.name ?? client.mac)
+                        .lineLimit(1).truncationMode(.middle)
+                        .foregroundStyle(CiFiStyle.ink).font(PanelStyle.detail)
+                        .help(client.name ?? client.mac)
+                    Spacer(minLength: 0)
+                    if let ip = client.ip { Text(verbatim: ip).monospacedDigit().fixedSize() }
+                }
+                if client.name != nil {
+                    Text(verbatim: client.mac).monospacedDigit()
+                }
+            }
+            .textSelection(.enabled)
         }
     }
 
@@ -523,9 +596,7 @@ struct DevicePanel: View {
         let expanded = key == section
         return VStack(spacing: 9) {
             Button {
-                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
-                    section = expanded ? nil : key
-                }
+                toggle(key)
             } label: {
                 HStack(spacing: 8) {
                     Image(systemName: icon).frame(width: 18).foregroundStyle(CiFiStyle.secondary)

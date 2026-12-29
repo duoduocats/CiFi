@@ -2,12 +2,15 @@ import AppKit
 
 // This protocol is registered on an ephemeral TESTING session only and matches every URL.
 private final class LocalFixture: URLProtocol {
+    private static let lock = NSLock()
+    private static var requests: [String] = []
+    static var clientRequests: [String] { lock.withLock { requests } }
     override class func canInit(with request: URLRequest) -> Bool {true}
     override class func canonicalRequest(for request: URLRequest) -> URLRequest {request}
     override func stopLoading(){}
     override func startLoading() {
         let u=request.url!
-        precondition(u.host=="192.168.77.8")
+        precondition(["192.168.77.8","192.168.77.9","192.168.77.10"].contains(u.host))
         let text:String,status:Int
         var headers=[String:String]()
         switch (request.httpMethod,u.path) {
@@ -21,6 +24,18 @@ private final class LocalFixture: URLProtocol {
             status=200
         case ("GET","/api/v1/dashboard.json"):
             status=200;text = #"{"charge_percent":78,"modem_signal_strength":60,"cell_tech":"5G","connection":"mobile"}"#
+        case ("GET","/api/v1/lan_clients.json"):
+            Self.lock.withLock { Self.requests.append("lan") }
+            if u.host == "192.168.77.8" {
+                status=200;text = #"{"devices":[{"mac":"02:00:00:00:00:01","wifi":true}]}"#
+            } else {
+                status = u.host == "192.168.77.9" ? 404 : 500
+                text = "{}"
+            }
+        case ("GET","/api/v1/wifi_clients.json"):
+            Self.lock.withLock { Self.requests.append("wifi") }
+            precondition(u.host == "192.168.77.9")
+            status=200;text = #"{"devices":[{"mac":"02:00:00:00:00:02","name":"Mobile"}]}"#
         case ("GET","/api/v1/data_stats.json"):
             precondition(u.query=="network_type=mobile")
             status=200;text = #"{"today_used":123456,"month_used":2345678}"#
@@ -42,6 +57,7 @@ private final class LocalFixture: URLProtocol {
         try await testUpdateManager()
         testStatusLayout()
         try testDecoder()
+        try testClientList()
         try testTraffic()
         try testControls()
         testAlerts()
@@ -74,7 +90,32 @@ private final class LocalFixture: URLProtocol {
         let live=try await provider.read(details:true,traffic:true)
         let caps=await provider.capabilities()
         precondition(live.battery==78 && live.signalBars==3 && live.todayBytes==123456 && caps.actions.isEmpty)
+        precondition(live.clientReport == .notRequested && LocalFixture.clientRequests.isEmpty)
+        let first = try await provider.read(details:true,traffic:false,clients:true)
+        let second = try await provider.read(details:true,traffic:false,clients:true)
+        precondition(first.connectedCount == 1 && second.clientReport == first.clientReport)
+        precondition(LocalFixture.clientRequests == ["lan"])
+        let hidden = try await provider.read(details:true,traffic:false,clients:false)
+        precondition(hidden.clientReport == .notRequested)
         provider.close()
+        for host in [9,10] {
+            let transport = Transport(try Endpoint("http://192.168.77.\(host)"))
+            transport.testProtocol = LocalFixture.self
+            let fallback = Photonicat(transport:transport)
+            let identity = try await fallback.identify()
+            try await fallback.login(password:"synthetic",confirmed:identity)
+            let sample = try await fallback.read(details:false,traffic:false,clients:true)
+            if host == 9 {
+                precondition(sample.connectedCount == 1)
+                precondition(LocalFixture.clientRequests == ["lan","lan","wifi"])
+            } else {
+                precondition(sample.clientReport == .unavailable && sample.connectedCount == nil)
+                precondition(sample.battery == 78 && sample.signalBars == 3)
+                precondition(LocalFixture.clientRequests == ["lan","lan","wifi","lan"])
+            }
+            fallback.close()
+        }
+        print("Passed: client list, DHCP separation, fallback, request budget, unavailable vs empty.")
         for _ in 0..<100 {
             let q=Transport(http)
             q.testProtocol=LocalFixture.self

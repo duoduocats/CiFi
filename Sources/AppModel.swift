@@ -260,7 +260,8 @@ import ServiceManagement
     private func poll(_ source:any DeviceProvider) async throws {
         let view=monitor.expanded
         let data=try await source.read(details:view || preferences.enabledAlerts.contains(.weakSignal),
-                                       traffic:view || preferences.fields.contains(.today) || preferences.enabledAlerts.contains(.traffic))
+                                       traffic:view || preferences.fields.contains(.today) || preferences.enabledAlerts.contains(.traffic),
+                                       clients:view)
         let enabled=await source.capabilities()
         try Task.checkCancellation()
         let now=Date()

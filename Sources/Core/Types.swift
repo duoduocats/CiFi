@@ -18,6 +18,12 @@ struct DeviceSnapshot: Equatable, Sendable {
     var charging: Bool?
     var temperature: Double?
     var clients: Int?
+    var clientReport: ClientReport = .notRequested
+    var connectedCount: Int? {
+        // The dashboard count is cached longer than the station list.
+        if case .available(let list) = clientReport { return list.connected.count }
+        return clients
+    }
     var sessionBytes, todayBytes, monthBytes: UInt64?
     var radios: [RadioInfo] = []
     var wanIPv4, ipv6, dns, ssid, firmware: String?
