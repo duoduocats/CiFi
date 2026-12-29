@@ -1,0 +1,54 @@
+<p align="center">
+  <img src="Documentation/Images/icon.png" width="118" alt="CiFi">
+</p>
+
+<h1 align="center">CiFi</h1>
+
+<p align="center">
+  <strong>See your signal.</strong><br>
+  光影猫二代的原生 macOS 菜单栏工具<br>
+  A native macOS menu bar monitor for Photonicat 2
+</p>
+
+<p align="center">
+  <a href="https://github.com/duoduocats/CiFi/releases/download/v0.1.0-beta.1/CiFi-0.1.0-beta.1-universal.dmg"><strong>下载 Beta 1 · Universal DMG</strong></a>
+  &nbsp;·&nbsp; <a href="https://github.com/duoduocats/CiFi/releases/tag/v0.1.0-beta.1">版本说明与校验文件</a>
+  &nbsp;·&nbsp; <a href="#english">English</a>
+</p>
+
+CiFi 把光影猫的蜂窝信号、4G / 5G 制式和设备电量放在 Mac 菜单栏。点开就能看到网速和流量，无需反复打开路由器管理页。
+
+<p align="center">
+  <img src="Documentation/Images/panel-light.png" width="350" alt="CiFi 浅色面板，模拟数据">
+  <img src="Documentation/Images/panel-dark.png" width="350" alt="CiFi dark panel with sample data">
+</p>
+
+## 日常使用
+
+- **菜单栏**　选择紧凑或完整模式，拖动排序，自选信号、电量、温度、网速和今日流量。
+- **实时网络**　查看近 60 秒上下行曲线和设备统计的今日、本月蜂窝流量。CiFi 不下载测试文件测速。
+- **信号详情**　展开查看设备报告的 RSRP、RSRQ、SINR、频段和服务小区。不同固件和基带支持的项目会有差异。
+- **本地提醒**　按需启用低电量、充满、过热、弱信号、5G 降级、断开、恢复和流量阈值提醒。
+
+## 安装与连接
+
+1. 在 macOS 14 或更新版本上，下载上述 DMG，将 CiFi 拖入“应用程序”。同一个包支持 Apple Silicon 和 Intel。
+2. 启动后允许访问本地网络。CiFi 默认只显示在菜单栏。再次打开应用即可进入设置。
+3. 直连光影猫的标准网关时，CiFi 会尝试识别设备。通过其他路由连接时，请在 **设备管理 → 手动** 中填入实际管理地址并测试，例如 `https://172.16.0.1:9443`。
+4. 通过可信渠道核对证书指纹，阅读设备条款后输入管理密码。可选择记住密码、自动登录和开机启动。
+
+## 隐私与兼容性
+
+CiFi 直接连接设备，不需要云端账号。密码可保存在 macOS 钥匙串中。只有管理地址和证书指纹都匹配时才会自动使用保存的密码。HTTP 连接仅支持手动单次登录，建议使用 HTTPS。
+
+**Beta 1** 使用临时签名，尚未通过 Apple 公证，macOS 可能阻止直接打开。已在 Apple Silicon 上验证光影猫二代登录和状态读取。Intel 和 macOS 14 尚未实机验证。网络模式切换和重启可能断网，需二次确认，尚未在真机执行。
+
+[反馈问题](https://github.com/duoduocats/CiFi/issues)时，请注明系统与固件版本，遮盖设备标识、网络地址、证书指纹和登录信息。
+
+## English
+
+CiFi shows your Photonicat 2’s cellular signal, network type and battery in the Mac menu bar. Open the panel for a 60-second speed chart, data usage and LTE or NR details. Reorder the indicators and choose which alerts you want.
+
+[Download Beta 1](https://github.com/duoduocats/CiFi/releases/tag/v0.1.0-beta.1) for macOS 14 or later. The universal DMG includes Apple Silicon and Intel builds. This beta is ad-hoc signed, without Apple notarization. Intel and macOS 14 have not been tested on hardware.
+
+Allow local network access. For routed connections use **Device → Manual** and enter the hotspot’s HTTPS address. Verify the certificate fingerprint before signing in. CiFi uses the local management interface without a cloud account. Optional saved credentials are kept in macOS Keychain.
