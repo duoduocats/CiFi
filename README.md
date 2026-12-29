@@ -45,6 +45,20 @@ CiFi 直接连接设备，不需要云端账号。密码可保存在 macOS 钥�
 
 [反馈问题](https://github.com/duoduocats/CiFi/issues)时，请注明系统与固件版本，遮盖设备标识、网络地址、证书指纹和登录信息。
 
+## 从源码构建
+
+需要 macOS 和 Apple 的 Swift 工具链。克隆仓库后，在项目根目录运行以下命令。
+
+```sh
+bash Scripts/test.sh
+bash Scripts/build.sh
+bash Scripts/dmg.sh
+```
+
+应用和安装包输出到 `.build/product/`。测试使用模拟设备数据，不需要管理密码。
+
+[构建说明](Documentation/Build.md) · [设备接口](Documentation/Photonicat.md) · [验证记录](Documentation/Verification.md)
+
 ## English
 
 CiFi shows your Photonicat 2’s cellular signal, network type and battery in the Mac menu bar. Open the panel for a 60-second speed chart, data usage and LTE or NR details. Reorder the indicators and choose which alerts you want.

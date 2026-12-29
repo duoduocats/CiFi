@@ -1,0 +1,349 @@
+import SwiftUI
+import ServiceManagement
+
+@MainActor final class AppModel: ObservableObject {
+    @Published var preferences: Preferences {
+        didSet {
+            guard !preview else {return}
+            store.save(preferences)
+            if preferences.enabledAlerts != oldValue.enabledAlerts {notifications.reset()}
+            if preferences.openInterval != oldValue.openInterval || preferences.closedInterval != oldValue.closedInterval {
+                if isConnected && work == nil {schedule()}
+            }
+        }
+    }
+    @Published var section: SettingsSection = .general
+    @Published private(set) var snapshot: DeviceSnapshot?
+    @Published var rates: [SpeedSample] = []
+    @Published private(set) var identity: DeviceIdentity?
+    @Published private(set) var address=""
+    @Published private(set) var capabilities=DeviceCapabilities()
+    @Published private(set) var statusText=L("正在查找设备","Looking for device")
+    @Published private(set) var busy=false
+    @Published private(set) var isRefreshing=false
+    @Published private(set) var lastUpdate:Date?
+    @Published private(set) var actionMessage:String?
+    @Published private(set) var errorText:String?
+    @Published private(set) var notificationStatus=L("尚未检查权限","Not checked")
+    @Published private(set) var launchAtLogin=false
+    @Published private var savedKey:String?
+    private let preview:Bool
+    private let monitor=DeviceMonitor()
+    private let network=NetworkMonitor()
+    private let store=SettingsStore()
+    private let notifications=NotificationService()
+    private var traffic=TrafficStatistics()
+    private var provider:(any DeviceProvider)?
+    private var work:Task<Void,Never>?
+    private var epoch=0
+    private var sleeping=false
+    private var prompted=false
+    private var signedIn=false
+    private var gate=LoginGate()
+    private var restartKey:String?
+    private var lastReauthentication = Date.distantPast
+    private var autoSuppressed=false
+    var presentDevice:(()->Void)?
+    var hasPassword:Bool {savedKey != nil}
+    var isConnected:Bool {snapshot != nil}
+    var canLogin:Bool {identity != nil}
+    var needsLogin:Bool {canLogin && !isConnected}
+    var fingerprint:String? {identity?.fingerprint}
+    var deviceLabel:String? {identity?.name}
+    var isTrusted:Bool {savedKey != nil && savedKey == identity?.key}
+    var menuImage:NSImage { StatusImage.draw(snapshot,speed:rates.last,preferences:preferences) }
+
+    init(preview sample:DeviceSnapshot?=nil) {
+        preview=sample != nil
+        preferences=sample == nil ? SettingsStore().load() : Preferences()
+        if let sample {
+            snapshot=sample;lastUpdate=Date()
+            statusText=L("预览","Preview")
+        } else {
+            savedKey=UserDefaults.standard.string(forKey:"savedDevice")
+            launchAtLogin=SMAppService.mainApp.status == .enabled
+        }
+    }
+    func start() {
+        guard !preview else {return}
+        network.start(change:{[weak self] in self?.networkChanged()},sleep:{[weak self] in self?.sleep()},wake:{[weak self] in self?.wake()})
+        Task {notificationStatus=await notifications.status()}
+        refresh()
+    }
+    func setLaunchAtLogin(_ on:Bool) {
+        guard !preview else {return}
+        do {
+            if on {try SMAppService.mainApp.register()} else {try SMAppService.mainApp.unregister()}
+            launchAtLogin=SMAppService.mainApp.status == .enabled
+            if SMAppService.mainApp.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
+        } catch {errorText=L("请在系统设置的登录项中检查 CiFi。","Check CiFi under Login Items in System Settings.")}
+    }
+    func requestNotifications(){
+        guard !preview else {return}
+        Task { notificationStatus=await notifications.request() }
+    }
+    func connectSettings(){section = .device;presentDevice?()}
+    func openAdmin(){
+        if let url=try? Endpoint(address).url {NSWorkspace.shared.open(url)}
+    }
+    func resetPreferences(){
+        guard !preview else {return}
+        if launchAtLogin {setLaunchAtLogin(false)}
+        restartKey=nil
+        preferences=Preferences()
+        notifications.reset()
+        networkChanged()
+    }
+    private func clearData(){
+        snapshot=nil;capabilities=DeviceCapabilities();rates=[];traffic.reset();lastUpdate=nil
+    }
+    private func invalidate(){
+        epoch += 1
+        monitor.cancel()
+        work?.cancel();work=nil
+        provider?.close();provider=nil
+        signedIn=false;identity=nil;isRefreshing=false;busy=false
+        actionMessage=nil
+        clearData()
+    }
+    func stop(){sleeping=true;invalidate()}
+    private func sleep(){
+        sleeping=true;invalidate()
+    }
+    private func wake(){
+        sleeping=false
+        networkChanged()
+    }
+    private func networkChanged(){
+        guard !sleeping else {return}
+        invalidate()
+        monitor.reset()
+        statusText=L("重新检查网络","Checking network")
+        monitor.schedule(1.3){[weak self] in self?.refresh()}
+    }
+    func panel(_ visible:Bool){
+        monitor.expanded=visible
+        guard !preview,!sleeping,work == nil else {return}
+        if visible && (isConnected || identity == nil) {refresh()}
+        else if isConnected {schedule()}
+    }
+    private func schedule(){
+        guard !sleeping, !preview else {return}
+        let delay=DeviceMonitor.interval(preferences,expanded:monitor.expanded,failures:monitor.failures)
+        monitor.schedule(delay){[weak self] in self?.refresh()}
+    }
+    func testConnection(_ input:String){
+        guard !preview,!busy else {return}
+        do {
+            let normalized = input.isEmpty ? "" : try Endpoint(input).url.absoluteString
+            invalidate();monitor.reset()
+            restartKey=nil
+            if normalized != preferences.manualAddress { notifications.reset() }
+            preferences.manualAddress=normalized
+            autoSuppressed=false
+            refresh()
+        } catch {errorText=DeviceError.address.localizedDescription}
+    }
+
+    private func run(blocking:Bool=false,_ op:@escaping @MainActor () async throws -> Void) {
+        guard !preview,!sleeping,work == nil else {return}
+        monitor.cancel()
+        busy=blocking;isRefreshing=true;errorText=nil
+        let id=epoch
+        work=Task { [weak self] in
+            guard let self, id == epoch else {return}
+            do {try await op()}
+            catch {
+                guard id==epoch,!Task.isCancelled else {return}
+                handle(error as? DeviceError ?? .unreachable)
+            }
+            guard id==epoch else {return}
+            busy=false;isRefreshing=false;work=nil
+            if signedIn || identity == nil {schedule()}
+            else if !prompted {prompted=true;connectSettings()}
+        }
+    }
+
+    func refresh(){
+        guard !preview,!sleeping,work == nil else {return}
+        run { [self] in
+            if signedIn, let provider {try await poll(provider);return}
+            let endpoint=try DeviceDiscovery.endpoint(manual:preferences.manualAddress,gateway:DeviceDiscovery.gateway())
+            address=endpoint.url.absoluteString
+            provider?.close()
+            let source=Photonicat(endpoint)
+            provider=source
+            let verified=try await source.identify()
+            try Task.checkCancellation()
+            identity=verified
+            statusText=L("等待登录","Sign in to continue")
+            if hasPassword && !isTrusted {
+                errorText=L("设备身份与已保存的记录不同，请重新核对。","Device identity differs from the saved one. Review it before signing in.")
+                return
+            }
+            guard isTrusted, let key=verified.key, preferences.autoLogin, !autoSuppressed,
+                  gate.permits(Date(),automatic:true) else {return}
+            guard Date().timeIntervalSince(lastReauthentication) >= 30 else {
+                identity=nil
+                statusText=L("等待重新登录","Waiting to sign in again")
+                monitor.failed()
+                return
+            }
+            busy=true
+            guard let password=try await Task.detached(priority:.userInitiated,operation:{
+                try KeychainService.password(for:key)
+            }).value else {throw DeviceError.keychain}
+            try Task.checkCancellation()
+            lastReauthentication=Date()
+            try await authenticate(password,source:source,identity:verified,save:false)
+        }
+    }
+    func setAutoLogin(_ enabled:Bool) {
+        guard !preview,!busy,isTrusted else {return}
+        preferences.autoLogin=enabled
+        if enabled {
+            autoSuppressed=false
+            if !isConnected { refresh() }
+        }
+    }
+    func login(password:String,trust:Bool,remember:Bool,automatic:Bool){
+        guard !preview,trust,let verified=identity, !password.isEmpty,!busy else {return}
+        guard gate.permits(Date(),automatic:false) else {
+            let seconds=max(1,Int(ceil(gate.retryAt.timeIntervalSinceNow)))
+            errorText=L("请在 \(seconds) 秒后重试。","Try again in \(seconds) seconds.")
+            return
+        }
+        // A new session avoids submitting an old login page or an expired form token.
+        invalidate()
+        identity=verified
+        let source=Photonicat(verified.endpoint)
+        provider=source
+        run(blocking:true) { [self] in
+            let current=try await source.identify()
+            try Task.checkCancellation()
+            guard current == verified else {identity=current;throw DeviceError.pin}
+            try await authenticate(password,source:source,identity:current,save:remember,automatic:automatic)
+        }
+    }
+    private func authenticate(_ password:String,source:any DeviceProvider,identity:DeviceIdentity,save:Bool,automatic:Bool?=nil) async throws {
+        busy=true;statusText=L("正在登录","Signing in")
+        try await source.login(password:password,confirmed:identity)
+        try Task.checkCancellation()
+        do {
+            try await poll(source)
+        } catch DeviceError.expired {
+            // A redirect alone is not evidence of a valid session.
+            throw DeviceError.credentials
+        }
+        try Task.checkCancellation()
+        signedIn=true
+        gate=LoginGate();autoSuppressed=false
+        if let automatic {
+            do {
+                if save, let key=identity.key {
+                    try KeychainService.save(password,for:key)
+                    if let old=savedKey,old != key {try KeychainService.remove(for:old)}
+                    savedKey=key;UserDefaults.standard.set(key,forKey:"savedDevice")
+                    preferences.rememberPassword=true
+                    preferences.autoLogin=automatic
+                } else {preferences.autoLogin=false}
+            } catch {
+                preferences.autoLogin=false;errorText=DeviceError.keychain.localizedDescription
+            }
+        }
+    }
+    private func poll(_ source:any DeviceProvider) async throws {
+        let view=monitor.expanded
+        let data=try await source.read(details:view || preferences.enabledAlerts.contains(.weakSignal),
+                                       traffic:view || preferences.fields.contains(.today) || preferences.enabledAlerts.contains(.traffic))
+        let enabled=await source.capabilities()
+        try Task.checkCancellation()
+        let now=Date()
+        if data != snapshot {snapshot=data}
+        traffic.ingest(data,at:now);rates=traffic.rates
+        if capabilities != enabled {capabilities=enabled}
+        lastUpdate=now;monitor.reset()
+        statusText=L("已连接","Connected")
+        if let restartKey {
+            if identity?.key == restartKey {actionMessage=L("已重新连接","Reconnected")}
+            self.restartKey=nil
+        }
+        notifications.observe(data,reachable:true,preferences:preferences,now:now)
+    }
+    private func handle(_ error:DeviceError){
+        let hadSession=signedIn
+        signedIn=false
+        clearData()
+        provider?.close();provider=nil
+        errorText=error.localizedDescription;statusText=error.localizedDescription
+        switch error {
+        case .credentials,.keychain:
+            gate.failed(Date())
+            autoSuppressed=true
+            preferences.autoLogin=false
+        case .expired:
+            if Date().timeIntervalSince(lastReauthentication)<60 {
+                autoSuppressed=true
+                preferences.autoLogin=false
+                gate.failed(Date())
+            }
+            lastReauthentication=Date.distantPast
+            identity=nil;monitor.reset()
+            statusText=L("会话已过期","Session expired")
+        case .pin:
+            autoSuppressed=true
+            identity=nil;monitor.failed()
+        case .unknownDevice,.address:
+            identity=nil;address=preferences.manualAddress;monitor.failed()
+        default:
+            identity=nil;monitor.failed()
+        }
+        if error == .unreachable && (hadSession || monitor.failures > 0) {
+            notifications.observe(nil,reachable:false,preferences:preferences,now:Date())
+        }
+    }
+    func logout(){
+        guard !preview else {return}
+        restartKey=nil
+        let old=provider
+        provider=nil
+        invalidate();notifications.reset()
+        preferences.autoLogin=false;autoSuppressed=true
+        statusText=L("已退出","Signed out")
+        Task {await old?.logout()}
+        refresh()
+    }
+    func forgetPassword(){
+        guard !preview else {return}
+        do {
+            try KeychainService.clearAll()
+            savedKey=nil;UserDefaults.standard.removeObject(forKey:"savedDevice")
+            preferences.autoLogin=false;preferences.rememberPassword=false
+        } catch {errorText=DeviceError.keychain.localizedDescription}
+    }
+
+    // The panel confirms the action and rechecks the identity before dispatch.
+    func perform(_ action:DeviceAction){
+        guard !preview,!busy,isConnected,let source=provider,capabilities.actions.contains(action) else {return}
+        epoch += 1;work?.cancel();work=nil
+        actionMessage=L("正在执行…","Working…")
+        run(blocking:true) { [self] in
+            do {
+                try await source.perform(action)
+                try Task.checkCancellation()
+                if action == .restart {
+                    restartKey=identity?.key
+                    actionMessage=L("已接受重启请求，等待设备重新连接","Restart accepted. Waiting to reconnect.")
+                    signedIn=false;identity=nil;provider=nil;source.close();clearData();monitor.failed()
+                } else {
+                    actionMessage=L("设备已保存网络偏好","Network preference saved")
+                    try await poll(source)
+                }
+            } catch {
+                try Task.checkCancellation()
+                actionMessage=L("未确认执行结果，请检查设备","Change not confirmed. Check the device.")
+                if let e=error as? DeviceError, e != .rejected && e != .unsupported {throw e}
+            }
+        }
+    }
+}

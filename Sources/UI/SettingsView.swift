@@ -1,0 +1,648 @@
+import AppKit
+import SwiftUI
+import ServiceManagement
+
+private enum SettingsMetrics {
+    static let inset: CGFloat = 24
+    static let sidebar: CGFloat = 182
+    static let row: CGFloat = 44
+    static let heading = Font.system(size: 19, weight: .semibold)
+    static let title = Font.system(size: 13, weight: .medium)
+    static let detail = Font.system(size: 12)
+    static let number = Font.system(size: 13, weight: .medium).monospacedDigit()
+    static let fill = Color(nsColor: .controlBackgroundColor)
+    static let hairline = Color(nsColor: .separatorColor).opacity(0.55)
+}
+
+private struct SettingsGroup<Content: View>: View {
+    let title: String
+    @ViewBuilder let content: () -> Content
+
+    init(_ title: String = "", @ViewBuilder content: @escaping () -> Content) {
+        self.title = title
+        self.content = content
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if !title.isEmpty {
+                Text(title).font(.headline).accessibilityAddTraits(.isHeader)
+            }
+            VStack(alignment: .leading, spacing: 0) { content() }
+                .padding(.horizontal, 14).padding(.vertical, 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(SettingsMetrics.fill, in: RoundedRectangle(cornerRadius: Theme.radius))
+                .overlay {
+                    RoundedRectangle(cornerRadius: Theme.radius)
+                        .strokeBorder(SettingsMetrics.hairline, lineWidth: 0.7)
+                        .allowsHitTesting(false)
+                }
+        }
+    }
+}
+
+private struct PreferenceRow<Control: View>: View {
+    let title: String
+    let symbol: String
+    let detail: String?
+    let control: Control
+
+    init(_ title: String, _ symbol: String, detail: String? = nil,
+         @ViewBuilder control: () -> Control) {
+        self.title = title
+        self.symbol = symbol
+        self.detail = detail
+        self.control = control()
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: symbol).font(.system(size: 14, weight: .medium))
+                .frame(width: 22).foregroundStyle(Theme.accent).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(SettingsMetrics.title)
+                if let detail, !detail.isEmpty {
+                    Text(detail).font(SettingsMetrics.detail).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 0)
+            control
+        }
+        .padding(.vertical, detail == nil ? 2 : 10)
+        .frame(minHeight: SettingsMetrics.row)
+    }
+}
+
+private struct ConnectionLabel: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        HStack(spacing: 9) {
+            Image(systemName: model.isConnected ? "antenna.radiowaves.left.and.right" : "antenna.radiowaves.left.and.right.slash")
+                .font(.system(size: 18, weight: .medium))
+                .foregroundStyle(model.isConnected ? Theme.accent : Color.secondary)
+                .frame(width: 35, height: 35)
+                .background(.quaternary, in: RoundedRectangle(cornerRadius: 9))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(model.deviceLabel ?? L("随身 Wi-Fi", "Mobile Wi-Fi"))
+                    .font(SettingsMetrics.title).lineLimit(1)
+                Text(model.statusText).font(SettingsMetrics.detail).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }.accessibilityElement(children: .combine)
+    }
+}
+
+struct SettingsView: View {
+    @ObservedObject var model: AppModel
+    @State private var confirmingReset = false
+    @State private var hoveredPage: SettingsSection?
+    @FocusState private var focusedPage: SettingsSection?
+
+    var body: some View {
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 37, height: 37)
+                        .accessibilityHidden(true)
+                    Text("CiFi").font(.system(size: 21, weight: .bold, design: .rounded))
+                }.padding(.horizontal, 15).padding(.top, 20)
+                VStack(spacing: 3) {
+                    ForEach(SettingsSection.allCases, id: \.self) { section in
+                        let active = section == model.section
+                        Button { model.section = section } label: {
+                            HStack(spacing: 9) {
+                                Image(systemName: section.symbol).font(.system(size: 15, weight: .medium))
+                                    .foregroundStyle(active ? Theme.accent : Color.secondary)
+                                    .frame(width: 22).accessibilityHidden(true)
+                                Text(section.title).font(.system(size: 13, weight: active ? .semibold : .regular))
+                            }
+                            .padding(.horizontal, 10).frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+                            .background(active ? Theme.accent.opacity(0.15) :
+                                            Color.primary.opacity(hoveredPage == section ? 0.06 : 0),
+                                        in: RoundedRectangle(cornerRadius: 9))
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .focused($focusedPage, equals: section)
+                        .accessibilityAddTraits(active ? .isSelected : [])
+                        .onHover { hovering in
+                            if hovering { hoveredPage = section }
+                            else if hoveredPage == section { hoveredPage = nil }
+                        }
+                    }
+                }
+                .padding(.horizontal, 10).padding(.top, 10)
+                .onMoveCommand { direction in
+                    let sections = SettingsSection.allCases
+                    guard let current = sections.firstIndex(of: focusedPage ?? model.section),
+                          direction == .up || direction == .down else { return }
+                    let next = current + (direction == .up ? -1 : 1)
+                    if sections.indices.contains(next) {
+                        focusedPage = sections[next]
+                        model.section = sections[next]
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .frame(width: SettingsMetrics.sidebar)
+            .background(.regularMaterial)
+            Rectangle().fill(SettingsMetrics.hairline).frame(width: 1).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 0) {
+                if model.section != .about {
+                    Text(model.section.title).font(SettingsMetrics.heading)
+                        .accessibilityAddTraits(.isHeader)
+                        .padding([.horizontal, .top], SettingsMetrics.inset).padding(.bottom, 4)
+                }
+                if model.section == .about {
+                    about
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: Theme.gap) {
+                            switch model.section {
+                            case .general: general
+                            case .menu: MenuPreferences(model: model)
+                            case .device: DeviceLoginView(model: model)
+                            case .refresh: refresh
+                            case .notifications: NotificationPreferences(model: model)
+                            case .about: EmptyView()
+                            }
+                        }
+                        .toggleStyle(.switch)
+                        .padding(.horizontal, SettingsMetrics.inset)
+                        .padding(.top, 12).padding(.bottom, SettingsMetrics.inset)
+                    }
+                    .id(model.section)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(Color.primary.opacity(0.028)).background(Color(nsColor: .windowBackgroundColor))
+        }
+        .tint(Theme.accent)
+        .frame(minWidth: 660, idealWidth: 760, minHeight: 480, idealHeight: 540)
+        .alert(L("恢复默认设置？", "Restore default settings?"), isPresented: $confirmingReset) {
+            Button(L("取消", "Cancel"), role: .cancel) {}
+            Button(L("恢复默认设置", "Restore Defaults"), role: .destructive) { model.resetPreferences() }
+        } message: {
+            Text(L("将重置显示顺序、刷新频率和提醒偏好。", "Display order, refresh intervals and alert preferences will be reset."))
+        }
+    }
+
+    private var general: some View {
+        Group {
+            SettingsGroup {
+                HStack {
+                    ConnectionLabel(model: model)
+                    Spacer()
+                    Button(L("管理设备", "Manage Device")) { model.section = .device }
+                }.padding(.vertical, 10)
+            }
+            SettingsGroup(L("应用偏好", "Preferences")) {
+                let title = L("开机启动", "Open at login")
+                PreferenceRow(title, "power", detail: L("登录 Mac 时在菜单栏启动 CiFi。", "Start CiFi in the menu bar when you sign in.")) {
+                    Toggle(title, isOn: Binding(get: { model.launchAtLogin }, set: { model.setLaunchAtLogin($0) })).labelsHidden()
+                }
+                if SMAppService.mainApp.status == .requiresApproval {
+                    Button(L("在系统设置中允许登录项", "Allow in System Settings")) {
+                        SMAppService.openSystemSettingsLoginItems()
+                    }.buttonStyle(.link).padding(.bottom, 8)
+                }
+                Divider()
+                PreferenceRow(L("流量单位", "Traffic units"), "arrow.up.arrow.down") {
+                    Picker(L("流量单位", "Traffic units"), selection: $model.preferences.unit) {
+                        ForEach(TrafficUnit.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }.labelsHidden().frame(maxWidth: 174, alignment: .trailing)
+                }
+            }
+            SettingsGroup {
+                PreferenceRow(L("重置偏好", "Reset preferences"), "arrow.counterclockwise") {
+                    Button(L("恢复默认设置…", "Restore Defaults…")) { confirmingReset = true }
+                }
+            }
+        }
+    }
+
+    private var refresh: some View {
+        Group {
+            SettingsGroup(L("设备轮询", "Device polling")) {
+                interval(L("面板展开时", "Panel open"), value: $model.preferences.openInterval, range: 1...10, step: 1)
+                Divider()
+                interval(L("面板关闭时", "Panel closed"), value: $model.preferences.closedInterval, range: 10...300, step: 5)
+            }
+            SettingsGroup {
+                PreferenceRow(L("节能", "Energy saving"), "leaf",
+                              detail: L("Mac 睡眠时暂停刷新。设备离线时自动延长重试间隔。",
+                                        "Polling pauses during sleep. CiFi retries less often while the device is offline.")) {
+                    EmptyView()
+                }
+            }
+        }
+    }
+
+    private func interval(_ title: String, value: Binding<Double>,
+                          range: ClosedRange<Double>, step: Double) -> some View {
+        VStack(spacing: 10) {
+            HStack {
+                Text(title).font(SettingsMetrics.title)
+                Spacer()
+                let number = Int(value.wrappedValue)
+                Text(L("\(number) 秒", "\(number) s")).font(SettingsMetrics.number).foregroundStyle(Theme.accent)
+                Stepper(title, value: value, in: range, step: step).labelsHidden()
+            }
+            Slider(value: value, in: range, step: step) { Text(title) }
+                .labelsHidden().accessibilityValue(Text(L("\(Int(value.wrappedValue)) 秒", "\(Int(value.wrappedValue)) seconds")))
+        }.padding(.vertical, 14)
+    }
+
+    private var about: some View {
+        VStack(spacing: 8) {
+            Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 100, height: 100)
+                .accessibilityHidden(true)
+            Text("CiFi").font(.system(size: 30, weight: .bold, design: .rounded))
+            Text("See your signal.").font(.title3).foregroundStyle(.secondary)
+            if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
+                let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
+                Text(L("版本 \(version)（\(build)）", "Version \(version) (\(build))"))
+                    .foregroundStyle(.secondary).font(SettingsMetrics.detail).padding(.top, 9)
+            }
+            Text(L("随身 Wi-Fi 管理工具", "Mobile Wi-Fi management"))
+                .foregroundStyle(.secondary).font(SettingsMetrics.detail)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+
+// Keep hidden fields available below their neighbours; only active fields are persisted.
+private struct MenuPreferences: View {
+    @ObservedObject var model: AppModel
+    @State private var order: [MenuField] = []
+
+    var body: some View {
+        SettingsGroup {
+            HStack(spacing: 12) {
+                Text(L("菜单栏预览", "Menu bar preview")).font(SettingsMetrics.title)
+                Spacer()
+                Image(nsImage: model.menuImage)
+                    .renderingMode(.template).resizable().scaledToFit()
+                    .frame(maxWidth: 280, maxHeight: 22, alignment: .trailing)
+                    .accessibilityLabel(L("当前菜单栏内容", "Current menu bar items"))
+            }.frame(minHeight: SettingsMetrics.row)
+            Divider()
+            HStack {
+                Text(L("显示模式", "Display mode")).font(SettingsMetrics.title)
+                Spacer()
+                Picker(L("显示模式", "Display mode"), selection: $model.preferences.compact) {
+                    Text(L("紧凑", "Compact")).tag(true)
+                    Text(L("完整", "Full")).tag(false)
+                }.labelsHidden().pickerStyle(.segmented).frame(width: 190)
+            }.frame(minHeight: SettingsMetrics.row)
+        }
+        SettingsGroup(L("显示项目", "Shown items")) {
+            List {
+                ForEach(order, id: \.self) { field in
+                    HStack(spacing: 9) {
+                        Image(systemName: "line.3.horizontal")
+                            .foregroundStyle(.tertiary).help(L("拖动排序", "Drag to reorder"))
+                        Image(systemName: field.symbol).foregroundStyle(Theme.accent)
+                            .frame(width: 22).accessibilityHidden(true)
+                        Text(field.title).font(SettingsMetrics.title)
+                        Spacer(minLength: 0)
+                        Toggle(field.title, isOn: visibility(field)).labelsHidden()
+                            .disabled(model.preferences.fields == [field])
+                    }
+                    .frame(minHeight: 34)
+                    .listRowInsets(EdgeInsets())
+                    .accessibilityAction(named: Text(L("上移", "Move up"))) { move(field, offset: -1) }
+                    .accessibilityAction(named: Text(L("下移", "Move down"))) { move(field, offset: 1) }
+                }
+                .onMove(perform: reorder)
+            }
+            .listStyle(.plain).scrollContentBackground(.hidden)
+            .environment(\.defaultMinListRowHeight, 38)
+            .frame(height: CGFloat(MenuField.allCases.count) * 39 + 8)
+            .onAppear { syncOrder() }
+            .onChange(of: model.preferences.fields) { _, _ in syncOrder() }
+        }
+    }
+
+    private func syncOrder() {
+        let visible = model.preferences.fields
+        guard order.isEmpty || order.filter(visible.contains) != visible else { return }
+        order = visible + MenuField.allCases.filter { !visible.contains($0) }
+    }
+
+    private func visibility(_ field: MenuField) -> Binding<Bool> {
+        Binding(get: { model.preferences.fields.contains(field) }, set: { enabled in
+            var active = Set(model.preferences.fields)
+            if enabled { active.insert(field) } else { active.remove(field) }
+            guard !active.isEmpty else { return }
+            model.preferences.fields = order.filter(active.contains)
+        })
+    }
+
+    private func move(_ field: MenuField, offset: Int) {
+        guard let source = order.firstIndex(of: field), order.indices.contains(source + offset) else { return }
+        reorder(from: IndexSet(integer: source), to: source + (offset > 0 ? 2 : -1))
+    }
+
+    private func reorder(from: IndexSet, to: Int) {
+        order.move(fromOffsets: from, toOffset: to)
+        let active = model.preferences.fields
+        model.preferences.fields = order.filter(active.contains)
+    }
+}
+
+private struct NotificationPreferences: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        SettingsGroup {
+            PreferenceRow(L("系统通知", "System notifications"), "bell.badge", detail: model.notificationStatus) {
+                Button(L("检查权限", "Check Access")) { model.requestNotifications() }
+            }
+        }
+        SettingsGroup {
+            ForEach(AlertKind.allCases, id: \.self) { kind in
+                if kind != AlertKind.allCases.first { Divider() }
+                PreferenceRow(kind.title, kind.symbol) {
+                    threshold(for: kind)
+                        .disabled(!model.preferences.enabledAlerts.contains(kind))
+                        .foregroundStyle(model.preferences.enabledAlerts.contains(kind) ? .primary : .secondary)
+                    Toggle(kind.title, isOn: alertBinding(kind)).labelsHidden()
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func threshold(for kind: AlertKind) -> some View {
+        let prefs = $model.preferences
+        switch kind {
+        case .lowBattery:
+            Text("\(model.preferences.lowBattery)%").font(SettingsMetrics.number)
+            Stepper(kind.title, value: prefs.lowBattery, in: 5...95, step: 5).labelsHidden()
+        case .hot:
+            Text("\(model.preferences.hotTemperature) °C").font(SettingsMetrics.number)
+            Stepper(kind.title, value: prefs.hotTemperature, in: 30...90).labelsHidden()
+        case .weakSignal:
+            Text("\(model.preferences.weakRSRP) dBm").font(SettingsMetrics.number)
+            Stepper(kind.title, value: prefs.weakRSRP, in: -130 ... -65).labelsHidden()
+        case .traffic:
+            Text("\(model.preferences.dailyGB.formatted(.number.precision(.fractionLength(0...1)))) GB")
+                .font(SettingsMetrics.number)
+            Stepper(kind.title, value: prefs.dailyGB, in: 0.1...1000,
+                    step: model.preferences.dailyGB <= 1 ? 0.1 : 1).labelsHidden()
+        default: EmptyView()
+        }
+    }
+
+    private func alertBinding(_ kind: AlertKind) -> Binding<Bool> {
+        Binding(get: { model.preferences.enabledAlerts.contains(kind) }, set: { enabled in
+            if enabled {
+                let needsPermission = model.preferences.enabledAlerts.isEmpty
+                model.preferences.enabledAlerts.insert(kind)
+                if needsPermission { model.requestNotifications() }
+            } else {
+                model.preferences.enabledAlerts.remove(kind)
+            }
+        })
+    }
+}
+
+
+// Passwords live only in the secure field and are handed directly to the login service.
+// An explicit confirmation is tied to both the tested address and the device identity.
+struct DeviceLoginView: View {
+    @ObservedObject var model: AppModel
+    private struct Target: Equatable {
+        let address: String
+        let fingerprint: String?
+    }
+    @FocusState private var passwordFocused: Bool
+    @State private var addressDraft: String?
+    @State private var manualOverride: Bool?
+    @State private var password = ""
+    @State private var updatingPassword = false
+    @State private var clearConfirmation = false
+    @State private var confirmed: Target?
+    @State private var save = false
+    @State private var automatic = false
+
+    private var target: Target { Target(address: model.address, fingerprint: model.fingerprint) }
+    private func displayID(_ value: String) -> String {
+        let hex = value.replacingOccurrences(of: ":", with: "")
+        guard hex.count == 64 && hex.allSatisfy(\.isHexDigit) else { return value }
+        let groups = stride(from: 0, to: 64, by: 8).map { String(hex.dropFirst($0).prefix(8)) }
+        return groups.prefix(4).joined(separator: " ") + "\n" + groups.suffix(4).joined(separator: " ")
+    }
+    private var hasIdentity: Bool { !(target.fingerprint ?? "").isEmpty }
+    private var trusted: Bool { confirmed == target }
+    private var termsURL: URL? {
+        guard let base = URL(string: model.address),
+              let scheme = base.scheme?.lowercased(), ["http", "https"].contains(scheme),
+              base.host != nil, base.user == nil, base.password == nil else { return nil }
+        return base.appendingPathComponent("tos")
+    }
+    private var manual: Bool { manualOverride ?? !model.preferences.manualAddress.isEmpty }
+    private var draft: String { addressDraft ?? model.preferences.manualAddress }
+    private var proposedAddress: String { manual ? draft.trimmingCharacters(in: .whitespacesAndNewlines) : "" }
+    private var changed: Bool {
+        (manual && proposedAddress.isEmpty) || proposedAddress != model.preferences.manualAddress
+    }
+    private var canSubmit: Bool {
+        !model.busy && !changed && model.canLogin && !password.isEmpty && trusted && termsURL != nil
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.gap) {
+            connection
+            if let error = model.errorText, !error.isEmpty {
+                Label(error, systemImage: "exclamationmark.triangle")
+                    .font(SettingsMetrics.detail).foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if !changed && model.canLogin && (!model.isConnected || updatingPassword) {
+                credentials
+            }
+            if model.hasPassword || model.isConnected {
+                session
+            }
+        }
+        .onAppear(perform: resetDraft)
+        .onDisappear { password = ""; confirmed = nil }
+        .onChange(of: target) { _, _ in resetDraft() }
+        .onChange(of: model.preferences.manualAddress) { _, _ in
+            manualOverride = nil
+            addressDraft = nil
+            resetDraft()
+        }
+        .onChange(of: model.isConnected) { _, connected in
+            if connected { resetDraft() }
+        }
+        .alert(L("清除凭据？", "Clear credentials?"), isPresented: $clearConfirmation) {
+            Button(L("取消", "Cancel"), role: .cancel) {}
+            Button(L("清除", "Clear"), role: .destructive) {
+                model.forgetPassword()
+                resetDraft()
+            }
+        } message: {
+            Text(L("移除钥匙串中保存的管理密码。下次连接时需重新输入。", "Remove the saved management password from Keychain. You’ll need to enter it again to sign in."))
+        }
+    }
+
+    private var connection: some View {
+        SettingsGroup {
+            HStack(spacing: 12) {
+                ConnectionLabel(model: model)
+                Spacer()
+                if model.busy { ProgressView().controlSize(.small) }
+                Button {
+                    model.openAdmin()
+                } label: {
+                    Label(L("管理后台", "Web Console"), systemImage: "arrow.up.right.square")
+                }
+                .disabled(changed || model.address.isEmpty)
+                .help(L("在浏览器中管理设备或修改密码", "Manage the device or change the password in your browser"))
+            }.padding(.vertical, 10)
+            Divider()
+            HStack {
+                Text(L("管理地址", "Management address")).font(SettingsMetrics.title)
+                Spacer()
+                Picker(L("管理地址", "Management address"), selection: Binding(
+                    get: { manual },
+                    set: { manualOverride = $0; resetDraft() }
+                )) {
+                    Text(L("自动识别", "Automatic")).tag(false)
+                    Text(L("手动", "Manual")).tag(true)
+                }
+                .labelsHidden().pickerStyle(.segmented).frame(width: 190, alignment: .trailing)
+            }.frame(minHeight: SettingsMetrics.row)
+            HStack(spacing: 10) {
+                if manual {
+                    TextField(L("设备管理地址", "Device address"), text: Binding(
+                        get: { draft },
+                        set: { addressDraft = $0; resetDraft() }
+                    ))
+                    .textFieldStyle(.roundedBorder)
+                    .disableAutocorrection(true)
+                    .onSubmit(test)
+                } else if !model.address.isEmpty && !changed {
+                    Text(model.address).font(.body.monospacedDigit()).textSelection(.enabled)
+                        .lineLimit(1).truncationMode(.middle).help(model.address)
+                } else {
+                    Text(L("自动获取网关", "Detect gateway automatically"))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                Button(L("测试连接", "Test Connection"), action: test)
+                    .disabled(manual && proposedAddress.isEmpty)
+            }.padding(.bottom, 10)
+        }
+        .disabled(model.busy)
+    }
+
+    private var credentials: some View {
+        SettingsGroup(updatingPassword ? L("更新保存的密码", "Update saved password") : L("登录设备", "Sign In")) {
+            VStack(alignment: .leading, spacing: 12) {
+                if let id = model.fingerprint, !id.isEmpty {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(termsURL?.scheme == "https" ? L("证书指纹", "Certificate") : L("设备标识", "Device ID")).font(SettingsMetrics.detail).foregroundStyle(.secondary)
+                        Text(displayID(id)).font(.system(size: 12, design: .monospaced)).help(id)
+                            .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                if termsURL?.scheme?.lowercased() == "http" {
+                    Label(L("此设备使用未加密的 HTTP。请仅在可信网络中登录。",
+                            "This device uses unencrypted HTTP. Sign in only on a trusted network."),
+                          systemImage: "exclamationmark.triangle").font(SettingsMetrics.detail)
+                        .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+                SecureField(L("管理密码", "Management password"), text: $password)
+                    .textFieldStyle(.roundedBorder).controlSize(.large).focused($passwordFocused)
+                    .onSubmit(submit)
+                    .onAppear { passwordFocused = true }
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Toggle(L("已核对设备并同意设备服务条款", "I verified the device and accept its terms"),
+                           isOn: Binding(get: { confirmed == target }, set: { confirmed = $0 ? target : nil }))
+                        .toggleStyle(.checkbox)
+                    if let url = termsURL {
+                        Link(L("查看条款", "Read terms"), destination: url)
+                            .fixedSize()
+                    }
+                }
+                HStack(spacing: 14) {
+                    if hasIdentity {
+                        Toggle(L("记住密码", "Remember password"), isOn: $save)
+                            .toggleStyle(.checkbox).disabled(!trusted)
+                            .help(L("保存到 macOS 钥匙串", "Save to macOS Keychain"))
+                        Toggle(L("自动登录", "Auto-login"), isOn: $automatic)
+                            .toggleStyle(.checkbox).disabled(!trusted || !save)
+                    } else {
+                        Text(L("仅本次登录，不保存密码。", "Sign in once without saving the password."))
+                            .font(SettingsMetrics.detail).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                    if updatingPassword {
+                        Button(L("取消", "Cancel"), action: resetDraft)
+                    }
+                    Button(L("登录", "Sign In"), action: submit)
+                        .buttonStyle(.borderedProminent)
+                        .disabled(!canSubmit)
+                }
+            }.padding(.vertical, 10)
+        }.disabled(model.busy)
+    }
+
+    private var session: some View {
+        SettingsGroup {
+            if model.hasPassword {
+                let title = L("自动登录", "Auto-login")
+                PreferenceRow(title, "key", detail: L("仅限已确认的设备", "Trusted device only")) {
+                    Toggle(title, isOn: Binding(get: { model.preferences.autoLogin }, set: model.setAutoLogin)).labelsHidden()
+                        .disabled(changed || !model.isTrusted || !hasIdentity)
+                }
+                Divider()
+            }
+            HStack(spacing: 10) {
+                if model.hasPassword {
+                    Button(L("清除凭据…", "Clear Credentials…"), role: .destructive) { clearConfirmation = true }
+                }
+                Spacer(minLength: 0)
+                if model.isConnected && model.canLogin && !changed && !updatingPassword {
+                    Button(model.hasPassword ? L("更新保存的密码", "Update Saved Password") : L("保存密码", "Save Password")) {
+                        resetDraft()
+                        save = true
+                        updatingPassword = true
+                    }
+                }
+                if model.isConnected {
+                    Button(L("退出登录", "Sign Out")) {
+                        resetDraft()
+                        model.logout()
+                    }
+                }
+            }.frame(minHeight: SettingsMetrics.row)
+        }.disabled(model.busy)
+    }
+
+    private func resetDraft() {
+        password = ""
+        confirmed = nil
+        updatingPassword = false
+        save = model.hasPassword && model.isTrusted
+        automatic = save && model.preferences.autoLogin
+    }
+    private func test() {
+        guard !model.busy, !manual || !proposedAddress.isEmpty else { return }
+        resetDraft()
+        model.testConnection(proposedAddress)
+    }
+    private func submit() {
+        guard canSubmit else { return }
+        let remember = hasIdentity && save
+        model.login(password: password, trust: trusted, remember: remember, automatic: automatic)
+        password = ""
+    }
+}
