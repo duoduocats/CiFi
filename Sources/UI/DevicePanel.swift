@@ -262,6 +262,10 @@ struct DevicePanel: View {
             if nonempty(model.address) != nil {
                 iconButton("safari", L("打开管理后台", "Open admin page"), model.openAdmin)
             }
+            PanelUpdateButton(updater: model.updater) {
+                model.section = .general
+                settings()
+            }
             iconButton("gearshape", L("设置", "Settings"), settings)
             iconButton("power", L("退出 CiFi", "Quit CiFi"), quit)
         }
@@ -517,6 +521,57 @@ struct DevicePanel: View {
         }
         .padding(10)
         .background(PanelStyle.faint, in: RoundedRectangle(cornerRadius: Theme.radius))
+    }
+}
+
+// Keep background checks and network failures out of the menu bar.
+private struct PanelUpdateButton: View {
+    @ObservedObject var updater: UpdateManager
+    let openSettings: () -> Void
+
+    var body: some View {
+        switch updater.state {
+        case .downloading:
+            progress(L("正在下载更新", "Downloading update"))
+        case .verifying:
+            progress(L("正在校验安装包", "Verifying update"))
+        case .installing:
+            progress(L("正在安装更新", "Installing update"))
+        case .restored:
+            button("exclamationmark.circle.fill", .orange,
+                   L("已恢复上一版本，查看更新设置", "Previous version restored. Review update settings."), openSettings)
+        case .available, .failed:
+            if let release = updater.available {
+                let version = updateVersionLabel(release.version)
+                if updater.canInstall {
+                    button("arrow.down.circle.fill", Theme.accent,
+                           L("下载并安装 CiFi \(version)，完成后重启", "Download CiFi \(version), install, and relaunch")) {
+                        updater.install()
+                    }
+                } else {
+                    button("arrow.up.right.circle.fill", Theme.accent,
+                           L("查看 CiFi \(version) 发布页", "View CiFi \(version) on GitHub")) {
+                        updater.showRelease()
+                    }
+                }
+            }
+        case .idle, .checking, .current: EmptyView()
+        }
+    }
+
+    private func progress(_ title: String) -> some View {
+        ProgressView().controlSize(.small).frame(width: 28, height: 28)
+            .help(title).accessibilityLabel(title)
+    }
+
+    private func button(_ symbol: String, _ color: Color, _ title: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 18, weight: .medium))
+                .foregroundStyle(color)
+                .frame(width: 28, height: 28).contentShape(Circle())
+        }
+        .buttonStyle(.borderless).help(title).accessibilityLabel(title)
+        .accessibilityIdentifier("panel-update")
     }
 }
 

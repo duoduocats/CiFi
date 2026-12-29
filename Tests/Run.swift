@@ -38,6 +38,8 @@ private final class LocalFixture: URLProtocol {
 
 @main struct Checks {
     @MainActor static func main() async throws {
+        try await testUpdateReleases()
+        try await testUpdateManager()
         try testDecoder()
         try testTraffic()
         try testControls()

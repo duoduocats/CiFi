@@ -8,11 +8,16 @@ import Combine
     private var item:NSStatusItem!
     private var settingsWindow:NSWindow?
     private var updates:AnyCancellable?
+    private var updateNotice:AnyCancellable?
+    private var updateBadge:(source:NSImage, image:NSImage)?
 
     func applicationDidFinishLaunching(_ note:Notification) {
+        let args=CommandLine.arguments
+        let fromWorker = args.contains("--update-work") || args.contains("--update-restored")
         if let id=Bundle.main.bundleIdentifier,
            let other=NSRunningApplication.runningApplications(withBundleIdentifier:id)
-            .first(where:{$0.processIdentifier != ProcessInfo.processInfo.processIdentifier}) {
+            .first(where:{ $0.processIdentifier != ProcessInfo.processInfo.processIdentifier &&
+                !(fromWorker && $0.processIdentifier == getppid()) }) {
             other.activate(options:[]); NSApp.terminate(nil);return
         }
         NSApp.setActivationPolicy(.accessory)
@@ -36,7 +41,6 @@ import Combine
         let hosting=NSHostingController(rootView:panel)
         hosting.sizingOptions=[.preferredContentSize]
         popover.contentViewController=hosting
-        let args=CommandLine.arguments
         if let i=args.firstIndex(of:"--device"), i+1<args.count, let ep=try? Endpoint(args[i+1]) {
             model.preferences.manualAddress=ep.url.absoluteString
         }
@@ -44,16 +48,52 @@ import Combine
         updates=model.objectWillChange.receive(on:DispatchQueue.main).sink { [weak self] in self?.drawStatus() }
         drawStatus()
         model.start()
+        let updater=model.updater
+        updater.mayRestart={ [weak self] background in
+            guard let self, !self.model.busy else {return false}
+            return !background || (!self.popover.isShown && self.settingsWindow == nil)
+        }
+        updateNotice=updater.objectWillChange.receive(on:DispatchQueue.main).sink { [weak self] in self?.drawStatus() }
+        let restored=UpdateHealth.restoredVersion(arguments:args,bundleURL:Bundle.main.bundleURL)
+        updater.start(restored:restored)
+        if args.contains("--update-work") {
+            DispatchQueue.main.asyncAfter(deadline:.now()+3) { [weak self] in
+                guard let self, self.item.button != nil, self.popover.contentViewController != nil else {return}
+                UpdateHealth.acknowledge(arguments:args,bundleURL:Bundle.main.bundleURL,version:updater.currentVersion)
+            }
+        }
+        if args.contains("--show-general") { model.section = .general; settings() }
         if args.contains("--settings") { model.connectSettings() }
         if args.contains("--panel") {
             DispatchQueue.main.asyncAfter(deadline:.now()+1.6){ [weak self] in self?.toggle() }
         }
     }
+    // Append a template glyph to the cached device image only while there is an offer.
+    private func statusImage() -> NSImage {
+        let source = model.menuImage
+        guard model.updater.available != nil,
+              let symbol = NSImage(systemSymbolName: "arrow.down.circle.fill", accessibilityDescription: nil)
+        else { updateBadge = nil; return source }
+        if updateBadge?.source === source, let image = updateBadge?.image { return image }
+        let size = NSSize(width: source.size.width + 17, height: source.size.height)
+        let image = NSImage(size: size, flipped: false) { rect in
+            source.draw(in: NSRect(origin: .zero, size: source.size))
+            symbol.draw(in: NSRect(x: rect.maxX - 14, y: rect.midY - 7, width: 14, height: 14))
+            return true
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = source.accessibilityDescription
+        updateBadge = (source, image)
+        return image
+    }
     private func drawStatus(){
-        let image=model.menuImage
+        let image=statusImage()
         guard let button=item.button else {return}
         if button.image !== image {button.image=image}
-        let label=image.accessibilityDescription ?? model.statusText
+        var label=image.accessibilityDescription ?? model.statusText
+        if let release=model.updater.available {
+            label += L(" · CiFi \(release.version) 可更新", " · CiFi \(release.version) available")
+        }
         button.toolTip="CiFi · "+label
         button.setAccessibilityLabel("CiFi · "+label)
     }
@@ -90,6 +130,8 @@ import Combine
     }
     func applicationWillTerminate(_ notification:Notification){model.stop()}
 }
+
+if let result = UpdateInstaller.helperExitCode(arguments: CommandLine.arguments) { exit(result) }
 
 MainActor.assumeIsolated {
     let app=NSApplication.shared

@@ -19,7 +19,13 @@
     <key>CFBundleShortVersionString</key>
     <string>0.1.0</string>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>2</string>
+    <key>CiFiReleaseVersion</key>
+    <string>0.1.0-beta.2</string>
+    <key>CiFiUpdateHealthProtocol</key>
+    <integer>1</integer>
+    <key>CiFiUpdatePublicKey</key>
+    <string>BD1lhpzp7MJN/61B4c8NMK35zuUY3ZTfd9vV6wm0Woq8padJT0NymWc3s4F1slux2a3mOaDjB7yZc/cyyN9qlok=</string>
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
     <key>CFBundleLocalizations</key>

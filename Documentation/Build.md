@@ -15,6 +15,8 @@ bash Scripts/dmg.sh
 - `bash Scripts/preview.sh` 使用离线模拟模型，生成中英文、浅深色、两档设置窗口尺寸的标注样片，位置为 `.build/qa/preview/`。应用执行文件没有模拟设备启动开关。
 - 在实际使用的 Mac 上，仅保留一个已登录的实例，关闭设置和弹窗后，运行 `python3 Scripts/measure.py /Applications/CiFi.app 90`。输出包含单核 CPU 时间占比、RSS、系统 footprint（工具可用时）和应用文件字节数。这个脚本只测量已经运行的实例。
 
+维护者制作可自动安装的发布附件需使用 [更新发布流程](Updates.md)。`Scripts/dmg.sh` 单独生成的镜像不带发布签名。
+
 ## 项目结构
 
 | 位置 | 职责 |
@@ -23,6 +25,7 @@ bash Scripts/dmg.sh
 | Sources/AppModel.swift | 连接状态、设置、单次请求、睡眠与网络变化 |
 | Sources/Core | 标准数据、设备协议、网关发现、轮询、速度差分、钥匙串 |
 | Sources/Provider | Photonicat 适配、认证、专用传输和操作白名单 |
+| Sources/Updates | GitHub 版本检查、安装包验证、暂存、替换与启动回执 |
 | Sources/UI | 原生模板图、菜单栏详情和设置 |
 | Sources/Alerts.swift | 阈值、状态迁移、防抖及系统通知 |
 | Tests | 纯本地响应、调度、流量、身份边界、控制计划和通知测试 |
@@ -35,6 +38,6 @@ bash Scripts/dmg.sh
 
 ```sh
 mkdir -p .build/qa .build/swift-cache
-swiftc -Osize -parse-as-library -swift-version 5 -target "$(uname -m)-apple-macosx14.0" -module-cache-path .build/swift-cache Sources/{AppModel,Alerts}.swift Sources/Core/*.swift Sources/Provider/*.swift Sources/UI/*.swift Tools/IdleHarness.swift -o .build/qa/idle-test
+swiftc -Osize -parse-as-library -swift-version 5 -target "$(uname -m)-apple-macosx14.0" -module-cache-path .build/swift-cache Sources/{AppModel,Alerts}.swift Sources/Updates/*.swift Sources/Core/*.swift Sources/Provider/*.swift Sources/UI/*.swift Tools/IdleHarness.swift -o .build/qa/idle-test
 .build/qa/idle-test
 ```

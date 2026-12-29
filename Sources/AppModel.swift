@@ -12,6 +12,7 @@ import ServiceManagement
             }
         }
     }
+    let updater: UpdateManager
     @Published var section: SettingsSection = .general
     @Published private(set) var snapshot: DeviceSnapshot?
     @Published var rates: [SpeedSample] = []
@@ -55,6 +56,7 @@ import ServiceManagement
 
     init(preview sample:DeviceSnapshot?=nil) {
         preview=sample != nil
+        updater=UpdateManager(preview:sample != nil)
         preferences=sample == nil ? SettingsStore().load() : Preferences()
         if let sample {
             snapshot=sample;lastUpdate=Date()
@@ -91,6 +93,7 @@ import ServiceManagement
         if launchAtLogin {setLaunchAtLogin(false)}
         restartKey=nil
         preferences=Preferences()
+        updater.resetPreferences()
         notifications.reset()
         networkChanged()
     }
@@ -106,11 +109,13 @@ import ServiceManagement
         actionMessage=nil
         clearData()
     }
-    func stop(){sleeping=true;invalidate()}
+    func stop(){sleeping=true;updater.stop();invalidate()}
     private func sleep(){
+        updater.suspend()
         sleeping=true;invalidate()
     }
     private func wake(){
+        updater.resume()
         sleeping=false
         networkChanged()
     }

@@ -37,6 +37,17 @@ CiFi 把光影猫的蜂窝信号、4G / 5G 制式和设备电量放在 Mac 菜�
 3. 直连光影猫的标准网关时，CiFi 会尝试识别设备。通过其他路由连接时，请在 **设备管理 → 手动** 中填入实际管理地址并测试，例如 `https://172.16.0.1:9443`。
 4. 通过可信渠道核对证书指纹，阅读设备条款后输入管理密码。可选择记住密码、自动登录和开机启动。
 
+## 软件更新（从 0.1.0 Beta 2 开始）
+
+Beta 1 没有内置更新器，需手动安装一次带更新器的版本。新版本在「通用 → 软件更新」中提供检查与安装。建议从 DMG 拖到可写的“应用程序”文件夹，不要在挂载的镜像里运行。
+
+- 默认每 6 小时自动检查正式版。开启「接收 Beta 版」后同时检查预发布版。关闭后台检查后仍可手动检查。
+- 有新版本时，菜单栏和弹窗会出现更新图标。点击安装按钮会校验新包并重启 CiFi，设备本身不会重启。
+- 静默更新默认关闭。开启后，后台检查发现可验证的更新时，在设置和状态面板都关闭且没有设备操作时安装。手动检查仍由你决定何时安装。
+- 无法通过应用内安装的版本提供前往发布页的入口。如果新版本启动失败，CiFi 会尝试恢复旧版并停用静默安装。
+
+检查更新通过独立会话访问公开的 GitHub Releases。GitHub 会收到常规连接信息（如 IP 地址和请求路径）。此请求不包含设备登录信息、网络读数或个人账号。关闭自动检查后，仅用户发起的更新操作会请求 GitHub。
+
 ## 隐私与兼容性
 
 CiFi 直接连接设备，不需要云端账号。密码可保存在 macOS 钥匙串中。只有管理地址和证书指纹都匹配时才会自动使用保存的密码。HTTP 连接仅支持手动单次登录，建议使用 HTTPS。
@@ -64,5 +75,7 @@ bash Scripts/dmg.sh
 CiFi shows your Photonicat 2’s cellular signal, network type and battery in the Mac menu bar. Open the panel for a 60-second speed chart, data usage and LTE or NR details. Reorder the indicators and choose which alerts you want.
 
 [Download Beta 1](https://github.com/duoduocats/CiFi/releases/tag/v0.1.0-beta.1) for macOS 14 or later. The universal DMG includes Apple Silicon and Intel builds. This beta is ad-hoc signed, without Apple notarization. Intel and macOS 14 have not been tested on hardware.
+
+Starting with 0.1.0 Beta 2, use **General → Software Update**. Beta 1 users need one manual upgrade. Stable release checks run every six hours by default. Beta releases and silent installation are separate opt-ins. Update checks contact GitHub without sending device credentials or telemetry. [Update and release guide](Documentation/Updates.md).
 
 Allow local network access. For routed connections use **Device → Manual** and enter the hotspot’s HTTPS address. Verify the certificate fingerprint before signing in. CiFi uses the local management interface without a cloud account. Optional saved credentials are kept in macOS Keychain.

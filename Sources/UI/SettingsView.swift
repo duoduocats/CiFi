@@ -152,9 +152,21 @@ struct SettingsView: View {
             Rectangle().fill(SettingsMetrics.hairline).frame(width: 1).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 0) {
                 if model.section != .about {
-                    Text(model.section.title).font(SettingsMetrics.heading)
-                        .accessibilityAddTraits(.isHeader)
-                        .padding([.horizontal, .top], SettingsMetrics.inset).padding(.bottom, 4)
+                    HStack {
+                        Text(model.section.title).font(SettingsMetrics.heading)
+                            .accessibilityAddTraits(.isHeader)
+                        Spacer()
+                        if model.section == .general {
+                            Button {
+                                confirmingReset = true
+                            } label: {
+                                Label(L("恢复默认设置…", "Restore Defaults…"), systemImage: "arrow.counterclockwise")
+                            }
+                            .buttonStyle(.borderless)
+                            .font(SettingsMetrics.detail)
+                        }
+                    }
+                    .padding([.horizontal, .top], SettingsMetrics.inset).padding(.bottom, 4)
                 }
                 if model.section == .about {
                     about
@@ -186,7 +198,7 @@ struct SettingsView: View {
             Button(L("取消", "Cancel"), role: .cancel) {}
             Button(L("恢复默认设置", "Restore Defaults"), role: .destructive) { model.resetPreferences() }
         } message: {
-            Text(L("将重置显示顺序、刷新频率和提醒偏好。", "Display order, refresh intervals and alert preferences will be reset."))
+            Text(L("将重置显示顺序、更新设置、刷新频率和提醒偏好。", "Display order, update settings, refresh intervals and alert preferences will be reset."))
         }
     }
 
@@ -216,11 +228,7 @@ struct SettingsView: View {
                     }.labelsHidden().frame(maxWidth: 174, alignment: .trailing)
                 }
             }
-            SettingsGroup {
-                PreferenceRow(L("重置偏好", "Reset preferences"), "arrow.counterclockwise") {
-                    Button(L("恢复默认设置…", "Restore Defaults…")) { confirmingReset = true }
-                }
-            }
+            SoftwareUpdates(updater: model.updater)
         }
     }
 
@@ -262,11 +270,10 @@ struct SettingsView: View {
                 .accessibilityHidden(true)
             Text("CiFi").font(.system(size: 30, weight: .bold, design: .rounded))
             Text("See your signal.").font(.title3).foregroundStyle(.secondary)
-            if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
-                let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
-                Text(L("版本 \(version)（\(build)）", "Version \(version) (\(build))"))
-                    .foregroundStyle(.secondary).font(SettingsMetrics.detail).padding(.top, 9)
-            }
+            let version = updateVersionLabel(model.updater.currentVersion)
+            let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+            Text(L("版本 \(version)", "Version \(version)") + (build.map { L("（\($0)）", " (\($0))") } ?? ""))
+                .foregroundStyle(.secondary).font(SettingsMetrics.detail).padding(.top, 9)
             Text(L("随身 Wi-Fi 管理工具", "Mobile Wi-Fi management"))
                 .foregroundStyle(.secondary).font(SettingsMetrics.detail)
         }
@@ -274,6 +281,119 @@ struct SettingsView: View {
     }
 }
 
+
+func updateVersionLabel(_ version: String) -> String {
+    version.replacingOccurrences(of: "-beta.", with: " Beta ")
+}
+
+private struct SoftwareUpdates: View {
+    @ObservedObject var updater: UpdateManager
+
+    var body: some View {
+        SettingsGroup(L("软件更新", "Software Update")) {
+            HStack(spacing: 10) {
+                if updater.working {
+                    ProgressView().controlSize(.small).frame(width: 22)
+                        .accessibilityLabel(status)
+                } else {
+                    Image(systemName: warning ? "exclamationmark.triangle" : "arrow.down.app")
+                        .font(.system(size: 16, weight: .medium)).frame(width: 22)
+                        .foregroundStyle(warning ? Color.orange : Theme.accent)
+                        .accessibilityHidden(true)
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("CiFi " + updateVersionLabel(updater.currentVersion))
+                        .font(SettingsMetrics.number)
+                    Text(status)
+                        .font(SettingsMetrics.detail).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .accessibilityElement(children: .combine)
+                Spacer(minLength: 0)
+                action.fixedSize().disabled(updater.working)
+                    .contextMenu {
+                        if updater.available != nil {
+                            Button(L("查看发布说明", "View Release Notes")) { updater.showRelease() }
+                            Button(L("重新检查", "Check Again")) { updater.checkNow() }
+                        }
+                    }
+            }
+            .padding(.vertical, 10)
+            Divider()
+            HStack(spacing: 12) {
+                Toggle(isOn: $updater.automaticChecks) {
+                    Text(L("自动检查更新", "Check automatically")).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                    .accessibilityIdentifier("automatic-update-checks")
+                    .help(L("在后台检查 GitHub 上的新版本。", "Check GitHub for new releases in the background."))
+                Divider().frame(height: 20)
+                Toggle(isOn: $updater.includeBeta) {
+                    Text(L("接收 Beta 版", "Include betas")).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                    .accessibilityIdentifier("beta-updates")
+                    .help(L("同时检查正式版和 Beta 版。", "Check both stable and beta releases."))
+            }
+            .font(SettingsMetrics.title)
+            .frame(minHeight: SettingsMetrics.row)
+            .disabled(updater.working)
+            Divider()
+            let silent = L("静默更新", "Silent updates")
+            PreferenceRow(silent, "moon", detail: L("后台发现新版本时自动安装并重启 CiFi。", "Automatically install background updates and relaunch CiFi.")) {
+                Toggle(silent, isOn: $updater.silentInstall)
+                    .labelsHidden()
+                    .accessibilityIdentifier("silent-updates")
+                    .disabled(!updater.automaticChecks || updater.working)
+            }
+        }
+    }
+
+    @ViewBuilder private var action: some View {
+        if updater.available != nil {
+            if updater.canInstall {
+                Button(L("安装并重启", "Install & Relaunch")) { updater.install() }
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("install-update")
+            } else {
+                Button(L("查看发布页", "View Release")) { updater.showRelease() }
+                    .accessibilityIdentifier("open-release")
+            }
+        } else {
+            Button(L("检查更新", "Check for Updates")) { updater.checkNow() }
+                .accessibilityIdentifier("check-for-updates")
+        }
+    }
+
+    private var warning: Bool {
+        switch updater.state {
+        case .failed, .restored: true
+        default: false
+        }
+    }
+
+    private var status: String {
+        switch updater.state {
+        case .idle:
+            if let date = updater.lastChecked {
+                let time = date.formatted(date: .abbreviated, time: .shortened)
+                return L("上次检查 \(time)", "Last checked \(time)")
+            }
+            return L("尚未检查更新", "Not checked yet")
+        case .checking: return L("正在检查更新…", "Checking for updates…")
+        case .current: return L("已是最新版本", "CiFi is up to date")
+        case .available:
+            guard let release = updater.available else { return L("有新版本", "Update available") }
+            let version = updateVersionLabel(release.version)
+            return L("可更新至 \(version)", "\(version) available")
+        case .downloading: return L("正在下载更新…", "Downloading update…")
+        case .verifying: return L("正在校验安装包…", "Verifying update…")
+        case .installing: return L("正在安装，即将重启 CiFi…", "Installing and relaunching CiFi…")
+        case .failed(let message): return message
+        case .restored(let failed):
+            let version = updateVersionLabel(failed)
+            return L("\(version) 启动失败，已恢复上一版本。", "\(version) failed to start. The previous version was restored.")
+        }
+    }
+}
 
 // Keep hidden fields available below their neighbours; only active fields are persisted.
 private struct MenuPreferences: View {
