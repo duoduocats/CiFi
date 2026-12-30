@@ -34,10 +34,10 @@
 | GET /api/v1/dashboard.json | 默认完整对象。model 是名称，openwrt_version 是系统固件，firmware_version 为 MCU 版本。uptime 可为本地化字符串。connection 是链路类型，carrier、cell_tech、modem_mode 用于识别蜂窝网络，isp_name 表示运营商 |
 | 同上，设备状态 | 电量优先取 charge_percent，缺失或超出 0–100 时回退到 battery_soc。电池填充由百分比决定，on_charging 只影响独立的闪电标记。board_temperature 是主板摄氏温度；wifi_clients_count 为 Wi-Fi 终端数，不把 DHCP 历史租约当在线人数。modem_signal_strength 为蜂窝百分比，按厂商 20、40、60、80 四个门槛映射为格数 |
 | 同上，网络与速率 | wifi_interfaces 中可用 AP 的 ssid、local_wan_ip 或 wan_ip、wan_ipv6，及 down_speed、up_speed（字节/秒）。设备端已从计数器计算速度，无测速下载。显示局域网用户合计速率，不能推断单台 Mac 的用量 |
-| GET /api/v1/lan_clients.json | 仅面板打开时读取，最短间隔 5 秒。按 devices[].mac 去重，name 和 ip 为可选字段。只有 wifi 为 true 才计入 Wi-Fi 在线数。无租约的在线终端仍显示 MAC。其他租约单列，无法确认是否在线。 |
-| GET /api/v1/wifi_clients.json | 兼容没有 LAN 表的固件，使用 devices 数组或文档中的 clients 数组。此接口只返回 Wi-Fi 关联终端，固件可能缓存 60 秒。明细读取失败时保留仪表盘数字，30 秒后可重试。 |
-| GET /api/v1/data_stats.json?network_type=mobile | today_used、month_used 为设备统计的蜂窝字节数。请求不能省略 network_type。只在面板、菜单栏流量或流量提醒需要时获取，最小 30 秒间隔 |
-| GET /api/v1/modem/basic.json | 每次需要时最小 20 秒间隔。modem_serving_info 包含技术、PCI 与 Cell ID；modem_network_info 提供制式及频段；modem_serving_quality 或 modem_cell_signal_details 按 SINR (dB)、RSRQ (dB)、RSRP (dBm) 读取。第四项可能是 SRXLEV，不能作 RSSI。cell_carrier_info 仅解析明确的活动载波。NSA 未提供两套读数时仅展示实际服务小区 |
+| GET /api/v1/lan_clients.json | 仅面板打开时读取，自动轮询最短间隔 5 秒。按 devices[].mac 去重，name 和 ip 为可选字段。只有 wifi 为 true 才计入 Wi-Fi 在线数。无租约的在线终端仍显示 MAC。其他租约单列，无法确认是否在线。 |
+| GET /api/v1/wifi_clients.json | 兼容没有 LAN 表的固件，使用 devices 数组或文档中的 clients 数组。此接口只返回 Wi-Fi 关联终端，面板打开时自动查询最短间隔 10 秒，固件可能自行缓存 60 秒。明细读取失败时保留仪表盘数字，30 秒后自动重试。手动刷新会立即请求设备列表、流量和信号详情，结果取决于固件返回值。 |
+| GET /api/v1/data_stats.json?network_type=mobile | today_used、month_used 为设备统计的蜂窝字节数。请求不能省略 network_type。只在面板、菜单栏流量或流量提醒需要时获取，自动刷新最小 30 秒间隔 |
+| GET /api/v1/modem/basic.json | 自动刷新最小 20 秒间隔。modem_serving_info 包含技术、PCI 与 Cell ID；modem_network_info 提供制式及频段；modem_serving_quality 或 modem_cell_signal_details 按 SINR (dB)、RSRQ (dB)、RSRP (dBm) 读取。第四项可能是 SRXLEV，不能作 RSSI。cell_carrier_info 仅解析明确的活动载波。NSA 未提供两套读数时仅展示实际服务小区 |
 | GET /api/v1/system/board.json | 可选。系统 model、release.version 作为补充。接口失败不阻断电量和信号显示 |
 | GET /modem | 仅核对该固件界面是否引用模式写接口。没有对应表单时不提供模式控制 |
 | POST /logout | 空 JSON 对象并沿用会话防伪头。退出时清除本地会话，离线时不能保证设备端注销 |
@@ -55,4 +55,4 @@
 
 只接受私有 IPv4 地址，不接受外部主机、嵌入式账号或路径。自动模式只检查光影猫标准网关，非标准组网采用手动指定。初次 HTTPS 联系使用只限当前会话的叶证书锚，不更改系统证书信任；首次必须人工核对 SHA-256。重连先不带凭据获取登录页，只有地址、端口、设备标识和证书指纹满足预期才使用对应的本机钥匙串条目。拒绝跨源重定向、凭据和表单自动转发。HTTP 仅允许明确确认的单次明文登录，建议始终选择 HTTPS。
 
-面板展开默认 2 秒、关闭默认 30 秒；不可达时按 5、10、20、40、80、160、300 秒退避。用户密码失败后首次等待 30 秒，后续递增，禁止无限自动尝试。视图不驱动多份轮询。睡眠取消任务并结束会话，唤醒与路径切换后重新识别。通知仅在用户开启的条件触发，持续条件至少 4 秒，断连与恢复至少 6 秒，通常冷却 10 分钟，充满提醒为 1 小时。设备或固件自己的缓存会限制实际数据分辨率。
+面板展开默认 2 秒、关闭默认 30 秒；不可达时按 5、10、20、40、80、160、300 秒退避。手动登录无本地倒计时，同一时间只提交一次，每次重新核对设备身份。自动重连保留退避，密码被拒绝时停止自动登录。取消钥匙串授权只暂停当前后台尝试，可立即手动登录或测试连接。设备自身返回的登录限制仍然有效。视图不驱动多份轮询。睡眠取消任务并结束会话，唤醒与路径切换后重新识别。通知仅在用户开启的条件触发，持续条件至少 4 秒，断连与恢复至少 6 秒，通常冷却 10 分钟，充满提醒为 1 小时。设备或固件自己的缓存会限制实际数据分辨率。

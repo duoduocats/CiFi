@@ -829,7 +829,8 @@ struct DeviceLoginView: View {
     private func submit() {
         guard canSubmit else { return }
         let remember = hasIdentity && save
-        model.login(password: password, trust: trusted, remember: remember, automatic: automatic)
-        password = ""
+        if model.login(password: password, trust: trusted, remember: remember, automatic: automatic) {
+            password = ""
+        }
     }
 }

@@ -45,6 +45,7 @@ actor Photonicat: DeviceProvider {
               let token=loginToken else {throw DeviceError.pin}
         loginToken=nil
         let answer=try await transport.request("/login",body:AuthenticationService.form(password:password,token:token))
+        if answer.status == 429 { throw DeviceError.loginLimited }
         guard [302,303].contains(answer.status), answer.location == "/" else {throw DeviceError.credentials}
         let page=try await transport.request("/")
         guard page.status == 200, !page.html.contains("action=\"/login\"") else {throw DeviceError.credentials}
@@ -82,8 +83,8 @@ actor Photonicat: DeviceProvider {
     // A failed optional read never turns an old list into a fresh online count.
     // Only fall back on unsupported firmware/payloads. A transport failure
     // should not cost a second request or switch to the less current endpoint.
-    private func clientReport() async throws -> ClientReport {
-        if let cache = clientCache, cache.until > Date() { return cache.report }
+    private func clientReport(manual: Bool) async throws -> ClientReport {
+        if !manual, let cache = clientCache, cache.until > Date() { return cache.report }
         var report = ClientReport.unavailable
         do {
             if clientEndpoint == .lan {
@@ -110,16 +111,16 @@ actor Photonicat: DeviceProvider {
         return report
     }
 
-    func read(details:Bool, traffic:Bool, clients:Bool = false) async throws -> DeviceSnapshot {
+    func read(details:Bool, traffic:Bool, clients:Bool = false, manual:Bool = false) async throws -> DeviceSnapshot {
         let dashboard=try await get("/api/v1/dashboard.json")
         let now=Date()
         var stats, modem, board: Data?
-        if traffic && now.timeIntervalSince(lastStats ?? .distantPast) >= 30 {
+        if traffic && (manual || now.timeIntervalSince(lastStats ?? .distantPast) >= 30) {
             lastStats=now
             stats=try await optional("/api/v1/data_stats.json?network_type=mobile")
             totals=nil
         }
-        if details && now.timeIntervalSince(lastModem ?? .distantPast) >= 20 {
+        if details && (manual || now.timeIntervalSince(lastModem ?? .distantPast) >= 20) {
             lastModem=now
             modem=try await optional("/api/v1/modem/basic.json")
             radioCache=[]
@@ -137,7 +138,7 @@ actor Photonicat: DeviceProvider {
         var snapshot: DeviceSnapshot
         do { snapshot=try PhotonicatDecoder.decode(dashboard:dashboard,stats:stats,modem:modem,board:board) }
         catch { throw DeviceError.malformed }
-        if clients { snapshot.clientReport = try await clientReport() }
+        if clients { snapshot.clientReport = try await clientReport(manual: manual) }
         if stats != nil {totals=(snapshot.todayBytes,snapshot.monthBytes)}
         if let lastStats, now.timeIntervalSince(lastStats)<90, Calendar.current.isDate(lastStats,inSameDayAs:now) {
             snapshot.todayBytes=totals?.0

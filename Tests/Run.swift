@@ -10,7 +10,7 @@ private final class LocalFixture: URLProtocol {
     override func stopLoading(){}
     override func startLoading() {
         let u=request.url!
-        precondition(["192.168.77.8","192.168.77.9","192.168.77.10"].contains(u.host))
+        precondition(["192.168.77.8","192.168.77.9","192.168.77.10","192.168.77.11"].contains(u.host))
         let text:String,status:Int
         var headers=[String:String]()
         switch (request.httpMethod,u.path) {
@@ -18,7 +18,9 @@ private final class LocalFixture: URLProtocol {
             text = #"<title>Login | Photonicat 2 - Test</title><form action="/login"><input name="csrf_token" value="fake"><input name="password"></form>"#
             status=200
         case ("POST","/login"):
-            text="";status=302;headers["Location"]="/"
+            text=""
+            if u.host == "192.168.77.11" { status=429 }
+            else { status=302;headers["Location"]="/" }
         case ("GET","/"):
             text = #"<meta name="csrf-token" content="fixture">"#
             status=200
@@ -74,13 +76,17 @@ private final class LocalFixture: URLProtocol {
         let form=AuthenticationService.form(password:"a+ &汉",token:"fake",now:Date(timeIntervalSince1970:60))
         let fields=String(decoding:form,as:UTF8.self)
         precondition(fields.contains("a%2B%20%26%E6%B1%89") && fields.contains("dtt=60000") && !fields.contains("remember_login"))
-        var gate=LoginGate()
+        try await testManualLogin()
         let t=Date()
-        gate.failed(t)
-        precondition(!gate.permits(t.addingTimeInterval(29),automatic:false))
-        precondition(!gate.permits(t.addingTimeInterval(1000),automatic:true))
-        gate.failed(t)
-        precondition(gate.permits(t.addingTimeInterval(61),automatic:false))
+        let limitedTransport=Transport(try Endpoint("http://192.168.77.11"))
+        limitedTransport.testProtocol=LocalFixture.self
+        let limited=Photonicat(transport:limitedTransport)
+        let limitedIdentity=try await limited.identify()
+        do {
+            try await limited.login(password:"synthetic",confirmed:limitedIdentity)
+            preconditionFailure("Device-side limit not honored")
+        } catch DeviceError.loginLimited {}
+        limited.close()
         let session=Transport(http)
         session.testProtocol=LocalFixture.self
         let provider=Photonicat(transport:session)
@@ -107,11 +113,16 @@ private final class LocalFixture: URLProtocol {
             let sample = try await fallback.read(details:false,traffic:false,clients:true)
             if host == 9 {
                 precondition(sample.connectedCount == 1)
+                _ = try await fallback.read(details:false,traffic:false,clients:true)
                 precondition(LocalFixture.clientRequests == ["lan","lan","wifi"])
+                _ = try await fallback.read(details:false,traffic:false,clients:true,manual:true)
+                precondition(LocalFixture.clientRequests == ["lan","lan","wifi","wifi"])
             } else {
                 precondition(sample.clientReport == .unavailable && sample.connectedCount == nil)
                 precondition(sample.battery == 78 && sample.signalBars == 3)
-                precondition(LocalFixture.clientRequests == ["lan","lan","wifi","lan"])
+                precondition(LocalFixture.clientRequests == ["lan","lan","wifi","wifi","lan"])
+                _ = try await fallback.read(details:false,traffic:false,clients:true,manual:true)
+                precondition(LocalFixture.clientRequests == ["lan","lan","wifi","wifi","lan","lan"])
             }
             fallback.close()
         }

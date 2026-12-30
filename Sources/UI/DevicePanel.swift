@@ -280,7 +280,7 @@ struct DevicePanel: View {
 
     private var footer: some View {
         HStack(spacing: 5) {
-            iconButton("arrow.clockwise", L("刷新状态", "Refresh"), model.refresh)
+            iconButton("arrow.clockwise", L("刷新状态", "Refresh")) { model.refresh(manual: true) }
                 .disabled(model.isRefreshing || model.busy)
             if model.isRefreshing && model.isConnected && model.lastUpdate == nil {
                 Text(L("刷新中…", "Updating…")).font(PanelStyle.caption).foregroundStyle(CiFiStyle.secondary)

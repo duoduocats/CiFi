@@ -5,7 +5,7 @@ import ServiceManagement
     @Published var preferences: Preferences {
         didSet {
             guard !preview else {return}
-            store.save(preferences)
+            store?.save(preferences)
             if preferences.enabledAlerts != oldValue.enabledAlerts {notifications.reset()}
             if preferences.openInterval != oldValue.openInterval || preferences.closedInterval != oldValue.closedInterval {
                 if isConnected && work == nil {schedule()}
@@ -31,7 +31,8 @@ import ServiceManagement
     private let preview:Bool
     private let monitor=DeviceMonitor()
     private let network=NetworkMonitor()
-    private let store=SettingsStore()
+    private let store: SettingsStore?
+    private let makeProvider: (Endpoint) -> any DeviceProvider
     private let notifications=NotificationService()
     private var traffic=TrafficStatistics()
     private var provider:(any DeviceProvider)?
@@ -40,10 +41,10 @@ import ServiceManagement
     private var sleeping=false
     private var prompted=false
     private var signedIn=false
-    private var gate=LoginGate()
     private var restartKey:String?
     private var lastReauthentication = Date.distantPast
     private var autoSuppressed=false
+    private var waitingForReconnect=false
     var presentDevice:(()->Void)?
     var hasPassword:Bool {savedKey != nil}
     var isConnected:Bool {snapshot != nil}
@@ -55,9 +56,12 @@ import ServiceManagement
     var menuImage:NSImage { StatusImage.draw(snapshot,speed:rates.last,preferences:preferences) }
 
     init(preview sample:DeviceSnapshot?=nil) {
+        let settings = sample == nil ? SettingsStore() : nil
+        store = settings
+        makeProvider = { Photonicat($0) }
         preview=sample != nil
         updater=UpdateManager(preview:sample != nil)
-        preferences=sample == nil ? SettingsStore().load() : Preferences()
+        preferences=settings?.load() ?? Preferences()
         if let sample {
             snapshot=sample;lastUpdate=Date()
             statusText=L("预览","Preview")
@@ -66,6 +70,18 @@ import ServiceManagement
             launchAtLogin=SMAppService.mainApp.status == .enabled
         }
     }
+    #if TESTING
+    // Exercise the real login state machine without loading or writing preferences.
+    init(testDevice: DeviceIdentity, makeProvider: @escaping (Endpoint) -> any DeviceProvider) {
+        self.makeProvider = makeProvider
+        store = nil
+        preview = false
+        updater = UpdateManager(preview: true)
+        preferences = Preferences(manualAddress: testDevice.endpoint.url.absoluteString)
+        identity = testDevice
+    }
+    #endif
+
     func start() {
         guard !preview else {return}
         network.start(change:{[weak self] in self?.networkChanged()},sleep:{[weak self] in self?.sleep()},wake:{[weak self] in self?.wake()})
@@ -141,12 +157,16 @@ import ServiceManagement
         guard !preview,!busy else {return}
         do {
             let normalized = input.isEmpty ? "" : try Endpoint(input).url.absoluteString
+            if isConnected && normalized == preferences.manualAddress {
+                refresh(manual:true)
+                return
+            }
             invalidate();monitor.reset()
             restartKey=nil
             if normalized != preferences.manualAddress { notifications.reset() }
             preferences.manualAddress=normalized
             autoSuppressed=false
-            refresh()
+            refresh(manual:true)
         } catch {errorText=DeviceError.address.localizedDescription}
     }
 
@@ -154,6 +174,7 @@ import ServiceManagement
         guard !preview,!sleeping,work == nil else {return}
         monitor.cancel()
         busy=blocking;isRefreshing=true;errorText=nil
+        waitingForReconnect=false
         let id=epoch
         work=Task { [weak self] in
             guard let self, id == epoch else {return}
@@ -164,19 +185,19 @@ import ServiceManagement
             }
             guard id==epoch else {return}
             busy=false;isRefreshing=false;work=nil
-            if signedIn || identity == nil {schedule()}
+            if signedIn || identity == nil || waitingForReconnect {schedule()}
             else if !prompted {prompted=true;connectSettings()}
         }
     }
 
-    func refresh(){
+    func refresh(manual: Bool = false){
         guard !preview,!sleeping,work == nil else {return}
         run { [self] in
-            if signedIn, let provider {try await poll(provider);return}
+            if signedIn, let provider {try await poll(provider,manual:manual);return}
             let endpoint=try DeviceDiscovery.endpoint(manual:preferences.manualAddress,gateway:DeviceDiscovery.gateway())
             address=endpoint.url.absoluteString
             provider?.close()
-            let source=Photonicat(endpoint)
+            let source=makeProvider(endpoint)
             provider=source
             let verified=try await source.identify()
             try Task.checkCancellation()
@@ -186,15 +207,17 @@ import ServiceManagement
                 errorText=L("设备身份与已保存的记录不同，请重新核对。","Device identity differs from the saved one. Review it before signing in.")
                 return
             }
-            guard isTrusted, let key=verified.key, preferences.autoLogin, !autoSuppressed,
-                  gate.permits(Date(),automatic:true) else {return}
-            guard Date().timeIntervalSince(lastReauthentication) >= 30 else {
-                identity=nil
-                statusText=L("等待重新登录","Waiting to sign in again")
+            guard isTrusted, let key=verified.key, preferences.autoLogin, manual || !autoSuppressed else {return}
+            // Only unattended reconnects wait. An explicit test or opt-in is a single attempt.
+            guard manual || Date().timeIntervalSince(lastReauthentication) >= 30 else {
+                // Keep the verified sign-in form accessible during background backoff.
+                waitingForReconnect=true
+                statusText=L("等待自动重连","Waiting to reconnect")
                 monitor.failed()
                 return
             }
             busy=true
+            statusText=L("正在访问钥匙串","Accessing Keychain")
             guard let password=try await Task.detached(priority:.userInitiated,operation:{
                 try KeychainService.password(for:key)
             }).value else {throw DeviceError.keychain}
@@ -208,20 +231,18 @@ import ServiceManagement
         preferences.autoLogin=enabled
         if enabled {
             autoSuppressed=false
-            if !isConnected { refresh() }
+            if !isConnected { refresh(manual:true) }
         }
     }
-    func login(password:String,trust:Bool,remember:Bool,automatic:Bool){
-        guard !preview,trust,let verified=identity, !password.isEmpty,!busy else {return}
-        guard gate.permits(Date(),automatic:false) else {
-            let seconds=max(1,Int(ceil(gate.retryAt.timeIntervalSinceNow)))
-            errorText=L("请在 \(seconds) 秒后重试。","Try again in \(seconds) seconds.")
-            return
-        }
+    @discardableResult
+    func login(password:String,trust:Bool,remember:Bool,automatic:Bool) -> Bool {
+        // A user submission never inherits a timer from a previous password,
+        // a cancelled Keychain prompt or another device. Still serialize logins.
+        guard !preview,!sleeping,trust,let verified=identity,!password.isEmpty,!busy else {return false}
         // A new session avoids submitting an old login page or an expired form token.
         invalidate()
         identity=verified
-        let source=Photonicat(verified.endpoint)
+        let source=makeProvider(verified.endpoint)
         provider=source
         run(blocking:true) { [self] in
             let current=try await source.identify()
@@ -229,6 +250,7 @@ import ServiceManagement
             guard current == verified else {identity=current;throw DeviceError.pin}
             try await authenticate(password,source:source,identity:current,save:remember,automatic:automatic)
         }
+        return true
     }
     private func authenticate(_ password:String,source:any DeviceProvider,identity:DeviceIdentity,save:Bool,automatic:Bool?=nil) async throws {
         busy=true;statusText=L("正在登录","Signing in")
@@ -242,7 +264,7 @@ import ServiceManagement
         }
         try Task.checkCancellation()
         signedIn=true
-        gate=LoginGate();autoSuppressed=false
+        autoSuppressed=false
         if let automatic {
             do {
                 if save, let key=identity.key {
@@ -257,11 +279,11 @@ import ServiceManagement
             }
         }
     }
-    private func poll(_ source:any DeviceProvider) async throws {
+    private func poll(_ source:any DeviceProvider, manual:Bool=false) async throws {
         let view=monitor.expanded
         let data=try await source.read(details:view || preferences.enabledAlerts.contains(.weakSignal),
                                        traffic:view || preferences.fields.contains(.today) || preferences.enabledAlerts.contains(.traffic),
-                                       clients:view)
+                                       clients:view, manual:manual)
         let enabled=await source.capabilities()
         try Task.checkCancellation()
         let now=Date()
@@ -283,15 +305,17 @@ import ServiceManagement
         provider?.close();provider=nil
         errorText=error.localizedDescription;statusText=error.localizedDescription
         switch error {
-        case .credentials,.keychain:
-            gate.failed(Date())
+        case .credentials, .loginLimited:
             autoSuppressed=true
             preferences.autoLogin=false
+        case .keychain:
+            // No password reached the device. Stop background prompts until an
+            // explicit retry, preserving the user's automatic login preference.
+            autoSuppressed=true
         case .expired:
             if Date().timeIntervalSince(lastReauthentication)<60 {
                 autoSuppressed=true
                 preferences.autoLogin=false
-                gate.failed(Date())
             }
             lastReauthentication=Date.distantPast
             identity=nil;monitor.reset()

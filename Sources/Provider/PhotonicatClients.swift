@@ -5,9 +5,9 @@ extension PhotonicatDecoder {
         case lan = "/api/v1/lan_clients.json"
         case wifi = "/api/v1/wifi_clients.json"
 
-        // The manager caches the LAN table for four seconds and the older
-        // station-only endpoint for a minute.
-        var refreshInterval: TimeInterval { self == .lan ? 5 : 60 }
+        // Only coalesce automatic polls while the panel is open. Older
+        // firmware may have its own cache, with an independent expiry.
+        var refreshInterval: TimeInterval { self == .lan ? 5 : 10 }
     }
 
     static func clients(_ data: Data, from endpoint: ClientEndpoint) -> ClientList? {

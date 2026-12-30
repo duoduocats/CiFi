@@ -3,14 +3,15 @@ import Network
 import SystemConfiguration
 
 enum DeviceError: Error, Equatable, LocalizedError {
-    case address, unknownDevice, unreachable, pin, credentials, expired, malformed, unsupported, busy, rejected, keychain
+    case address, unknownDevice, unreachable, pin, credentials, loginLimited, expired, malformed, unsupported, busy, rejected, keychain
     var errorDescription: String? {
         switch self {
         case .address: return L("请输入有效的局域网 IP 地址和端口。","Enter a private IPv4 address and valid port.")
         case .unknownDevice: return L("未识别到光影猫二代。","Photonicat 2 was not detected.")
         case .unreachable: return L("无法连接设备，请检查网络和管理地址。","Device unreachable. Check your network and management address.")
         case .pin: return L("设备证书已变化或无法验证。请核对后重新测试连接。","Certificate changed or not verified. Review the device and test again.")
-        case .credentials: return L("登录未通过。请检查管理密码，稍后再试。","Sign-in failed. Check the password and try again later.")
+        case .credentials: return L("登录未通过，请检查管理密码。","Sign-in failed. Check the management password.")
+        case .loginLimited: return L("设备暂时限制登录，请稍后重试。","The device is temporarily limiting sign-ins. Try again later.")
         case .expired: return L("会话已过期，请重新登录。","Session expired. Sign in again.")
         case .malformed: return L("无法识别设备返回的数据。","Unrecognized device response.")
         case .unsupported: return L("当前固件不支持此操作。","Not supported by this firmware.")
@@ -70,21 +71,9 @@ enum DeviceDiscovery {
 protocol DeviceProvider: AnyObject, Sendable {
     func identify() async throws -> DeviceIdentity
     func login(password:String, confirmed:DeviceIdentity) async throws
-    func read(details:Bool, traffic:Bool, clients:Bool) async throws -> DeviceSnapshot
+    func read(details:Bool, traffic:Bool, clients:Bool, manual:Bool) async throws -> DeviceSnapshot
     func capabilities() async -> DeviceCapabilities
     func perform(_ action:DeviceAction) async throws
     func logout() async
     func close()
-}
-
-struct LoginGate {
-    var failures=0
-    var retryAt=Date.distantPast
-    mutating func failed(_ now:Date) {
-        failures = min(6,failures+1)
-        retryAt = now.addingTimeInterval(min(1800,30*pow(2,Double(failures-1))))
-    }
-    func permits(_ now:Date, automatic:Bool) -> Bool {
-        now >= retryAt && (!automatic || failures == 0)
-    }
 }
