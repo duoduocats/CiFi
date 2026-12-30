@@ -32,8 +32,26 @@ private actor LoginFixture: DeviceProvider {
     let fixture = LoginFixture(identity, failures:[.keychain, .credentials])
     let model = AppModel(testDevice:identity) { _ in fixture }
     defer { model.stop() }
-    func submit(_ trust:Bool = true) -> Bool {
-        model.login(password:"fixture",trust:trust,remember:false,automatic:false)
+    var first = model.loginOptions
+    precondition(first.remember && first.automatic && first.target == identity)
+    first.remember = false
+    precondition(!first.automatic)
+    first.remember = true
+    precondition(first.automatic)
+    first.automatic = false
+    precondition(first.remember && !first.automatic)
+    let disabled = LoginOptions(target:identity, savedDevice:true, autoLogin:false)
+    precondition(disabled.remember && !disabled.automatic)
+    let enabled = LoginOptions(target:identity, savedDevice:true, autoLogin:true)
+    precondition(enabled.remember && enabled.automatic)
+    let http = DeviceIdentity(endpoint:try Endpoint("http://192.168.77.8"), name:"Fixture", fingerprint:nil)
+    let oneTime = LoginOptions(target:http)
+    precondition(!oneTime.canRemember && !oneTime.remember && !oneTime.automatic)
+    precondition(!model.login(password:"fixture",options:oneTime), "A stale device must be rejected")
+    func submit() -> Bool {
+        var options = model.loginOptions
+        options.remember = false
+        return model.login(password:"fixture",options:options)
     }
     func settle(_ app:AppModel) async throws {
         for _ in 0..<200 {
@@ -43,7 +61,7 @@ private actor LoginFixture: DeviceProvider {
         preconditionFailure("Login did not settle")
     }
     model.preferences.autoLogin = true
-    precondition(!submit(false))
+    precondition(!model.login(password:"fixture",options:LoginOptions()))
     precondition(submit() && !submit(), "A double click must dispatch only once")
     try await settle(model)
     precondition(model.errorText == DeviceError.keychain.localizedDescription && model.preferences.autoLogin)
@@ -62,7 +80,9 @@ private actor LoginFixture: DeviceProvider {
     let changed = LoginFixture(DeviceIdentity(endpoint:identity.endpoint,name:identity.name,fingerprint:"B"), failures:[])
     let mismatch = AppModel(testDevice:identity) { _ in changed }
     defer { mismatch.stop() }
-    precondition(mismatch.login(password:"fixture",trust:true,remember:false,automatic:false))
+    var noStore = mismatch.loginOptions
+    noStore.remember = false
+    precondition(mismatch.login(password:"fixture",options:noStore))
     try await settle(mismatch)
     let attempts = await changed.submissions
     precondition(attempts == 0 && mismatch.errorText == DeviceError.pin.localizedDescription)

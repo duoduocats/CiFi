@@ -669,34 +669,29 @@ private struct NotificationPreferences: View {
 // An explicit confirmation is tied to both the tested address and the device identity.
 struct DeviceLoginView: View {
     @ObservedObject var model: AppModel
-    private struct Target: Equatable {
-        let address: String
-        let fingerprint: String?
-    }
     @FocusState private var passwordFocused: Bool
     @State private var addressDraft: String?
     @State private var manualOverride: Bool?
     @State private var password = ""
     @State private var updatingPassword = false
     @State private var clearConfirmation = false
-    @State private var confirmed: Target?
-    @State private var save = false
-    @State private var automatic = false
+    @State private var options = LoginOptions()
 
-    private var target: Target { Target(address: model.address, fingerprint: model.fingerprint) }
     private func displayID(_ value: String) -> String {
         let hex = value.replacingOccurrences(of: ":", with: "")
         guard hex.count == 64 && hex.allSatisfy(\.isHexDigit) else { return value }
         let groups = stride(from: 0, to: 64, by: 8).map { String(hex.dropFirst($0).prefix(8)) }
         return groups.prefix(4).joined(separator: " ") + "\n" + groups.suffix(4).joined(separator: " ")
     }
-    private var hasIdentity: Bool { !(target.fingerprint ?? "").isEmpty }
-    private var trusted: Bool { confirmed == target }
-    private var termsURL: URL? {
-        guard let base = URL(string: model.address),
-              let scheme = base.scheme?.lowercased(), ["http", "https"].contains(scheme),
-              base.host != nil, base.user == nil, base.password == nil else { return nil }
-        return base.appendingPathComponent("tos")
+    private var termsURL: URL? { options.target?.endpoint.url.appendingPathComponent("tos") }
+    private var useSavedPassword: Bool {
+        !model.isConnected && model.isTrusted && password.isEmpty && options.automatic
+    }
+    private var loginTitle: String {
+        if useSavedPassword { return L("使用已存密码登录", "Use Saved Password") }
+        if model.isTrusted { return L("登录", "Sign In") }
+        if model.hasPassword && options.remember { return L("替换并登录", "Replace & Sign In") }
+        return L("信任并登录", "Trust & Sign In")
     }
     private var manual: Bool { manualOverride ?? !model.preferences.manualAddress.isEmpty }
     private var draft: String { addressDraft ?? model.preferences.manualAddress }
@@ -705,7 +700,8 @@ struct DeviceLoginView: View {
         (manual && proposedAddress.isEmpty) || proposedAddress != model.preferences.manualAddress
     }
     private var canSubmit: Bool {
-        !model.busy && !changed && model.canLogin && !password.isEmpty && trusted && termsURL != nil
+        !model.busy && !changed && model.identity != nil && options.target == model.identity
+            && (!password.isEmpty || useSavedPassword)
     }
 
     var body: some View {
@@ -724,8 +720,8 @@ struct DeviceLoginView: View {
             }
         }
         .onAppear(perform: resetDraft)
-        .onDisappear { password = ""; confirmed = nil }
-        .onChange(of: target) { _, _ in resetDraft() }
+        .onDisappear { password = ""; options = LoginOptions() }
+        .onChange(of: model.identity) { _, _ in resetDraft() }
         .onChange(of: model.preferences.manualAddress) { _, _ in
             manualOverride = nil
             addressDraft = nil
@@ -798,16 +794,16 @@ struct DeviceLoginView: View {
     private var credentials: some View {
         SettingsGroup(updatingPassword ? L("更新保存的密码", "Update saved password") : L("登录设备", "Sign In")) {
             VStack(alignment: .leading, spacing: 12) {
-                if let id = model.fingerprint, !id.isEmpty {
+                if let id = options.target?.fingerprint, !id.isEmpty {
                     HStack(alignment: .firstTextBaseline) {
                         Text(termsURL?.scheme == "https" ? L("证书指纹", "Certificate") : L("设备标识", "Device ID")).font(SettingsMetrics.detail).foregroundStyle(CiFiStyle.secondary)
                         Text(displayID(id)).font(.system(size: 12, design: .monospaced)).help(id)
                             .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                if termsURL?.scheme?.lowercased() == "http" {
-                    Label(L("此设备使用未加密的 HTTP。请仅在可信网络中登录。",
-                            "This device uses unencrypted HTTP. Sign in only on a trusted network."),
+                if options.target?.endpoint.secure == false {
+                    Label(L("HTTP 未加密，仅支持单次登录，不保存密码。",
+                            "HTTP is unencrypted. Sign in once without saving the password."),
                           systemImage: "exclamationmark.triangle").font(SettingsMetrics.detail)
                         .foregroundStyle(CiFiStyle.secondary).fixedSize(horizontal: false, vertical: true)
                 }
@@ -815,31 +811,30 @@ struct DeviceLoginView: View {
                     .textFieldStyle(.roundedBorder).controlSize(.large).focused($passwordFocused)
                     .onSubmit(submit)
                     .onAppear { passwordFocused = true }
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Toggle(L("已核对设备并同意设备服务条款", "I verified the device and accept its terms"),
-                           isOn: Binding(get: { confirmed == target }, set: { confirmed = $0 ? target : nil }))
-                        .toggleStyle(.checkbox)
-                    if let url = termsURL {
-                        Link(L("查看条款", "Read terms"), destination: url)
-                            .fixedSize()
-                    }
-                }
-                HStack(spacing: 14) {
-                    if hasIdentity {
-                        Toggle(L("记住密码", "Remember password"), isOn: $save)
-                            .toggleStyle(.checkbox).disabled(!trusted)
+                if options.canRemember {
+                    HStack(spacing: 20) {
+                        Toggle(L("记住密码", "Remember password"), isOn: $options.remember)
                             .help(L("保存到 macOS 钥匙串", "Save to macOS Keychain"))
-                        Toggle(L("自动登录", "Auto-login"), isOn: $automatic)
-                            .toggleStyle(.checkbox).disabled(!trusted || !save)
-                    } else {
-                        Text(L("仅本次登录，不保存密码。", "Sign in once without saving the password."))
-                            .font(SettingsMetrics.detail).foregroundStyle(CiFiStyle.secondary)
+                        Toggle(L("自动登录", "Auto-login"), isOn: $options.automatic)
+                            .disabled(!options.remember)
+                    }
+                    .toggleStyle(.checkbox)
+                }
+                HStack(spacing: 8) {
+                    if let url = termsURL {
+                        HStack(spacing: Language.chinese ? 0 : 3) {
+                            Text(L("登录即表示同意", "Signing in accepts the"))
+                                .foregroundStyle(CiFiStyle.secondary)
+                            Link(L("《设备服务条款》", "device terms"), destination: url)
+                                .foregroundStyle(CiFiStyle.accent)
+                        }
+                        .font(SettingsMetrics.detail)
                     }
                     Spacer(minLength: 0)
                     if updatingPassword {
                         Button(L("取消", "Cancel"), action: resetDraft)
                     }
-                    Button(L("登录", "Sign In"), action: submit)
+                    Button(loginTitle, action: submit)
                         .buttonStyle(.borderedProminent)
                         .disabled(!canSubmit)
                 }
@@ -849,11 +844,11 @@ struct DeviceLoginView: View {
 
     private var session: some View {
         SettingsGroup(L("登录与安全", "Sign-in & security")) {
-            if model.hasPassword {
+            if model.hasPassword && model.isConnected && !updatingPassword {
                 let title = L("自动登录", "Auto-login")
                 PreferenceRow(title, "key", detail: L("仅限已确认的设备", "Trusted device only")) {
                     Toggle(title, isOn: Binding(get: { model.preferences.autoLogin }, set: model.setAutoLogin)).labelsHidden()
-                        .disabled(changed || !model.isTrusted || !hasIdentity)
+                        .disabled(changed || !model.isTrusted)
                 }
                 SettingsRule()
             }
@@ -868,7 +863,6 @@ struct DeviceLoginView: View {
                 if model.isConnected && model.canLogin && !changed && !updatingPassword {
                     Button(model.hasPassword ? L("更新保存的密码", "Update Saved Password") : L("保存密码", "Save Password")) {
                         resetDraft()
-                        save = true
                         updatingPassword = true
                     }
                 }
@@ -884,10 +878,8 @@ struct DeviceLoginView: View {
 
     private func resetDraft() {
         password = ""
-        confirmed = nil
         updatingPassword = false
-        save = model.hasPassword && model.isTrusted
-        automatic = save && model.preferences.autoLogin
+        options = model.loginOptions
     }
     private func test() {
         guard !model.busy, !manual || !proposedAddress.isEmpty else { return }
@@ -896,8 +888,9 @@ struct DeviceLoginView: View {
     }
     private func submit() {
         guard canSubmit else { return }
-        let remember = hasIdentity && save
-        if model.login(password: password, trust: trusted, remember: remember, automatic: automatic) {
+        if useSavedPassword {
+            model.setAutoLogin(true)
+        } else if model.login(password: password, options: options) {
             password = ""
         }
     }

@@ -50,7 +50,6 @@ import ServiceManagement
     var isConnected:Bool {snapshot != nil}
     var canLogin:Bool {identity != nil}
     var needsLogin:Bool {canLogin && !isConnected}
-    var fingerprint:String? {identity?.fingerprint}
     var deviceLabel:String? {identity?.name}
     var isTrusted:Bool {savedKey != nil && savedKey == identity?.key}
     var menuImage:NSImage { StatusImage.draw(snapshot,speed:rates.last,preferences:preferences) }
@@ -79,6 +78,8 @@ import ServiceManagement
         updater = UpdateManager(preview: true)
         preferences = Preferences(manualAddress: testDevice.endpoint.url.absoluteString)
         identity = testDevice
+        address = testDevice.endpoint.url.absoluteString
+        statusText = L("等待登录", "Sign in to continue")
     }
     #endif
 
@@ -234,11 +235,15 @@ import ServiceManagement
             if !isConnected { refresh(manual:true) }
         }
     }
+    var loginOptions: LoginOptions {
+        LoginOptions(target: identity, savedDevice: isTrusted, autoLogin: preferences.autoLogin)
+    }
     @discardableResult
-    func login(password:String,trust:Bool,remember:Bool,automatic:Bool) -> Bool {
+    func login(password:String, options:LoginOptions) -> Bool {
         // A user submission never inherits a timer from a previous password,
         // a cancelled Keychain prompt or another device. Still serialize logins.
-        guard !preview,!sleeping,trust,let verified=identity,!password.isEmpty,!busy else {return false}
+        guard !preview, !sleeping, !busy, !password.isEmpty,
+              let verified = identity, options.target == verified else { return false }
         // A new session avoids submitting an old login page or an expired form token.
         invalidate()
         identity=verified
@@ -248,7 +253,8 @@ import ServiceManagement
             let current=try await source.identify()
             try Task.checkCancellation()
             guard current == verified else {identity=current;throw DeviceError.pin}
-            try await authenticate(password,source:source,identity:current,save:remember,automatic:automatic)
+            try await authenticate(password,source:source,identity:current,
+                                   save:options.canRemember && options.remember, automatic:options.automatic)
         }
         return true
     }

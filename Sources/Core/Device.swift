@@ -53,6 +53,25 @@ struct DeviceIdentity: Equatable, Sendable {
     }
 }
 
+/// These are form defaults, never permission to send a saved password.
+/// Only the identity shown when the form was prepared may be submitted.
+struct LoginOptions {
+    let target: DeviceIdentity?
+    var remember: Bool
+    private var wantsAutomatic: Bool
+    var canRemember: Bool { target?.key != nil }
+    var automatic: Bool {
+        get { canRemember && remember && wantsAutomatic }
+        set { wantsAutomatic = newValue }
+    }
+
+    init(target: DeviceIdentity? = nil, savedDevice: Bool = false, autoLogin: Bool = false) {
+        self.target = target
+        remember = target?.key != nil
+        wantsAutomatic = savedDevice ? autoLogin : true
+    }
+}
+
 enum DeviceDiscovery {
     static func gateway() -> String? {
         guard let store=SCDynamicStoreCreate(nil, "CiFi" as CFString,nil,nil),

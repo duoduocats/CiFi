@@ -13,7 +13,7 @@
 | GET /api/v1/system/board.json | 401 JSON | 主板 |
 | GET /api/v1/data_stats.json?network_type=mobile | 401 JSON | 蜂窝流量 |
 
-页面引入 theme.js、Alpine 和 app.css。登录页表单向 /login 发送 POST 表单编码，包含 password、csrf_token、毫秒 dtt、next=/ 和用户主动确认的 agree_tos=1。网页的 remember_login=1 不随应用提交。CiFi 自主管理钥匙串及仅内存会话。
+页面引入 theme.js、Alpine 和 app.css。登录页表单向 /login 发送 POST 表单编码，包含 password、csrf_token、毫秒 dtt、next=/ 和 agree_tos=1。登录按钮旁提供设备条款链接，用户提交登录即表示同意。首次通过 HTTPS 登录默认勾选记住密码和自动登录，只有确认设备并完成登录后才会存入钥匙串。关闭记住密码时自动登录也关闭。网页的 remember_login=1 不随应用提交。CiFi 自主管理钥匙串及仅内存会话。
 
 ## 实现依据
 
