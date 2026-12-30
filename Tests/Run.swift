@@ -10,7 +10,7 @@ private final class LocalFixture: URLProtocol {
     override func stopLoading(){}
     override func startLoading() {
         let u=request.url!
-        precondition(["192.168.77.8","192.168.77.9","192.168.77.10","192.168.77.11"].contains(u.host))
+        precondition(["192.168.77.8","192.168.77.9","192.168.77.10","192.168.77.11","192.168.77.12"].contains(u.host))
         let text:String,status:Int
         var headers=[String:String]()
         switch (request.httpMethod,u.path) {
@@ -25,7 +25,12 @@ private final class LocalFixture: URLProtocol {
             text = #"<meta name="csrf-token" content="fixture">"#
             status=200
         case ("GET","/api/v1/dashboard.json"):
-            status=200;text = #"{"charge_percent":78,"modem_signal_strength":60,"cell_tech":"5G","connection":"mobile"}"#
+            status=200
+            if u.host == "192.168.77.12" {
+                text = #" <form action="/login"><input name="password"></form>"#
+            } else {
+                text = #"{"charge_percent":78,"modem_signal_strength":60,"cell_tech":"5G","connection":"mobile"}"#
+            }
         case ("GET","/api/v1/lan_clients.json"):
             Self.lock.withLock { Self.requests.append("lan") }
             if u.host == "192.168.77.8" {
@@ -87,6 +92,17 @@ private final class LocalFixture: URLProtocol {
             preconditionFailure("Device-side limit not honored")
         } catch DeviceError.loginLimited {}
         limited.close()
+        let expiredTransport=Transport(try Endpoint("http://192.168.77.12"))
+        expiredTransport.testProtocol=LocalFixture.self
+        let expired=Photonicat(transport:expiredTransport)
+        let expiredIdentity=try await expired.identify()
+        try await expired.login(password:"synthetic",confirmed:expiredIdentity)
+        do {
+            _ = try await expired.read(details:false, traffic:false)
+            preconditionFailure("Expected login page to invalidate the session")
+        } catch DeviceError.expired {}
+        expired.close()
+
         let session=Transport(http)
         session.testProtocol=LocalFixture.self
         let provider=Photonicat(transport:session)

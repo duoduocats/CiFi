@@ -93,7 +93,7 @@ private struct ConnectionBanner: View {
         HStack(spacing: 12) {
             DeviceHeading(device: model.snapshot,
                           fallbackTitle: model.deviceLabel ?? L("随身 Wi-Fi", "Mobile Wi-Fi"),
-                          status: model.isConnected ? nil : model.statusText)
+                          status: model.isConnected && !model.retryingRead ? nil : model.statusText)
             if model.busy { ProgressView().controlSize(.small) }
             if manage != nil {
                 Image(systemName: "chevron.right")
@@ -715,7 +715,7 @@ struct DeviceLoginView: View {
             if !changed && model.canLogin && (!model.isConnected || updatingPassword) {
                 credentials
             }
-            if model.hasPassword || model.isConnected {
+            if model.hasPassword || model.hasSession {
                 session
             }
         }
@@ -853,7 +853,7 @@ struct DeviceLoginView: View {
                 SettingsRule()
             }
             HStack(spacing: 10) {
-                if model.isConnected && !model.hasPassword {
+                if model.hasSession && !model.hasPassword {
                     Label(L("本次登录", "Current session"), systemImage: "person.crop.circle")
                 }
                 if model.hasPassword {
@@ -866,7 +866,7 @@ struct DeviceLoginView: View {
                         updatingPassword = true
                     }
                 }
-                if model.isConnected {
+                if model.hasSession {
                     Button(L("退出登录", "Sign Out")) {
                         resetDraft()
                         model.logout()

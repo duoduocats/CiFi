@@ -113,6 +113,13 @@ actor Photonicat: DeviceProvider {
 
     func read(details:Bool, traffic:Bool, clients:Bool = false, manual:Bool = false) async throws -> DeviceSnapshot {
         let dashboard=try await get("/api/v1/dashboard.json")
+        // Treat a returned login form as an expired session, not a bad sample.
+        if dashboard.first(where: { ![9,10,13,32].contains($0) }) == UInt8(ascii: "<") {
+            let page = String(decoding: dashboard, as: UTF8.self)
+            if page.contains("action=\"/login\"") && page.contains("name=\"password\"") {
+                throw DeviceError.expired
+            }
+        }
         let now=Date()
         var stats, modem, board: Data?
         if traffic && (manual || now.timeIntervalSince(lastStats ?? .distantPast) >= 30) {

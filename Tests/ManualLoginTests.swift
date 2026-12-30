@@ -4,6 +4,8 @@ import Foundation
 private actor LoginFixture: DeviceProvider {
     let identity: DeviceIdentity
     private var outcomes: [DeviceError]
+    private var readFailures: [DeviceError] = []
+    func failReads(_ errors:[DeviceError]) { readFailures = errors }
     private(set) var submissions = 0
     private(set) var reads = [Bool]()
 
@@ -19,7 +21,8 @@ private actor LoginFixture: DeviceProvider {
     }
     func read(details:Bool, traffic:Bool, clients:Bool, manual:Bool) async throws -> DeviceSnapshot {
         reads.append(manual)
-        return DeviceSnapshot(battery:69)
+        if !readFailures.isEmpty { throw readFailures.removeFirst() }
+        return DeviceSnapshot(battery:69, down:1024, up:128)
     }
     func capabilities() async -> DeviceCapabilities { DeviceCapabilities() }
     func perform(_ action:DeviceAction) async throws { preconditionFailure("Unexpected device control") }
@@ -76,6 +79,67 @@ private actor LoginFixture: DeviceProvider {
     let submissions = await fixture.submissions
     let reads = await fixture.reads
     precondition(submissions == 3 && reads == [false,true], "Re-test must reuse a working session")
+
+    // Keep two independent clients open. No Keychain reads, writes or HTTP.
+    let laptop = LoginFixture(identity, failures:[])
+    let peer = AppModel(testDevice:identity) { _ in laptop }
+    defer { peer.stop() }
+    var once = peer.loginOptions
+    once.remember = false
+    precondition(peer.login(password:"fixture", options:once))
+    try await settle(peer)
+    let stamp = peer.lastUpdate
+    precondition(peer.isConnected && !peer.rates.isEmpty && stamp != nil)
+    await laptop.failReads([.unreachable])
+    peer.refresh()
+    model.refresh()
+    try await settle(peer)
+    try await settle(model)
+    precondition(model.isConnected && !model.retryingRead)
+    precondition(peer.retryingRead && peer.lastUpdate == stamp && peer.rates.isEmpty && peer.snapshot?.battery == 69)
+    peer.refresh()
+    try await settle(peer)
+    precondition(peer.isConnected && !peer.retryingRead && peer.errorText == nil)
+    peer.networkChanged()
+    precondition(peer.isConnected && !peer.needsLogin)
+    peer.refresh()
+    try await settle(peer)
+    peer.sleep()
+    precondition(!peer.isConnected && !peer.needsLogin)
+    peer.wake()
+    peer.refresh()
+    try await settle(peer)
+    precondition(peer.isConnected)
+    await laptop.failReads([.malformed, .unreachable])
+    for _ in 0..<2 {
+        peer.refresh()
+        try await settle(peer)
+    }
+    precondition(peer.snapshot == nil && peer.retryingRead && !peer.needsLogin)
+    peer.refresh()
+    try await settle(peer)
+    precondition(peer.isConnected && !peer.retryingRead)
+    let peerLogins = await laptop.submissions
+    precondition(peerLogins == 1, "Reusing a valid session must not submit another password")
+    await laptop.failReads([.expired])
+    peer.refresh()
+    try await settle(peer)
+    precondition(!peer.hasSession && !peer.retryingRead && model.isConnected)
+    let previousReads = await fixture.reads
+    model.preferences.manualAddress = "https://192.168.77.9"
+    model.refresh()
+    try await settle(model)
+    let currentReads = await fixture.reads
+    precondition(previousReads == currentReads && !model.hasSession)
+    let cleartext = LoginFixture(http, failures:[])
+    let insecure = AppModel(testDevice:http) { _ in cleartext }
+    defer { insecure.stop() }
+    precondition(insecure.login(password:"fixture",options:insecure.loginOptions))
+    try await settle(insecure)
+    precondition(insecure.isConnected)
+    insecure.networkChanged()
+    precondition(!insecure.hasSession && insecure.snapshot == nil)
+    print("Passed: separate clients, transient failures, path changes, wake, session expiry, changed endpoint and HTTP isolation.")
 
     let changed = LoginFixture(DeviceIdentity(endpoint:identity.endpoint,name:identity.name,fingerprint:"B"), failures:[])
     let mismatch = AppModel(testDevice:identity) { _ in changed }

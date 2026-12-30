@@ -140,7 +140,7 @@ struct DeviceHeading: View {
                     .lineLimit(1).truncationMode(.middle).help(raw).accessibilityLabel(raw)
                 HStack(spacing: 6) {
                     Circle()
-                        .fill(device == nil ? CiFiStyle.muted : active == false ? CiFiStyle.orange : CiFiStyle.positive)
+                        .fill(device == nil ? CiFiStyle.muted : (active == false || status != nil) ? CiFiStyle.orange : CiFiStyle.positive)
                         .frame(width: 7, height: 7)
                     let details = [state,device?.carrier, compact ? nil : radio].compactMap { $0 }.joined(separator: " · ")
                     Text(details).foregroundStyle(CiFiStyle.secondary).lineLimit(device == nil ? 3 : 1).help(details)

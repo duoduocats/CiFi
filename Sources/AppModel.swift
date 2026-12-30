@@ -40,6 +40,7 @@ import ServiceManagement
     private var epoch=0
     private var sleeping=false
     private var prompted=false
+    @Published private(set) var retryingRead = false
     private var signedIn=false
     private var restartKey:String?
     private var lastReauthentication = Date.distantPast
@@ -48,7 +49,10 @@ import ServiceManagement
     var presentDevice:(()->Void)?
     var hasPassword:Bool {savedKey != nil}
     var isConnected:Bool {snapshot != nil}
-    var canLogin:Bool {identity != nil}
+    var canLogin:Bool {identity != nil && (!signedIn || isConnected)}
+    // An authenticated but temporarily unreadable session still supports logout.
+    var hasSession: Bool { signedIn || isConnected }
+    private var pinnedSession: Bool { signedIn && identity?.key != nil && provider != nil }
     var needsLogin:Bool {canLogin && !isConnected}
     var deviceLabel:String? {identity?.name}
     var isTrusted:Bool {savedKey != nil && savedKey == identity?.key}
@@ -112,42 +116,54 @@ import ServiceManagement
         preferences=Preferences()
         updater.resetPreferences()
         notifications.reset()
-        networkChanged()
+        networkChanged(reset: true)
     }
     private func clearData(){
         snapshot=nil;capabilities=DeviceCapabilities();rates=[];traffic.reset();lastUpdate=nil
     }
-    private func invalidate(){
+    private func invalidate(keepSession: Bool = false){
         epoch += 1
         monitor.cancel()
         work?.cancel();work=nil
-        provider?.close();provider=nil
-        signedIn=false;identity=nil;isRefreshing=false;busy=false
+        if !keepSession {
+            provider?.close();provider=nil
+            signedIn=false;identity=nil
+        }
+        isRefreshing=false;busy=false;retryingRead=false
         actionMessage=nil
         clearData()
     }
     func stop(){sleeping=true;updater.stop();invalidate()}
-    private func sleep(){
+    func sleep(){
         updater.suspend()
-        sleeping=true;invalidate()
+        sleeping=true
+        // Discard old readings and work, but not the in-memory TLS-bound session.
+        invalidate(keepSession: pinnedSession && !busy)
     }
-    private func wake(){
+    func wake(){
         updater.resume()
         sleeping=false
         networkChanged()
     }
-    private func networkChanged(){
+    func networkChanged(reset: Bool = false){
         guard !sleeping else {return}
-        invalidate()
-        monitor.reset()
-        statusText=L("重新检查网络","Checking network")
+        if pinnedSession && !reset {
+            // NWPathMonitor also fires for routing changes unrelated to the hotspot.
+            // Never cancel or replay a device action on a path update.
+            guard work == nil else {return}
+            if !isConnected {statusText=L("重新检查网络","Checking network")}
+        } else {
+            invalidate()
+            monitor.reset()
+            statusText=L("重新检查网络","Checking network")
+        }
         monitor.schedule(1.3){[weak self] in self?.refresh()}
     }
     func panel(_ visible:Bool){
         monitor.expanded=visible
         guard !preview,!sleeping,work == nil else {return}
-        if visible && (isConnected || identity == nil) {refresh()}
-        else if isConnected {schedule()}
+        if visible && (hasSession || identity == nil) {refresh()}
+        else if hasSession {schedule()}
     }
     private func schedule(){
         guard !sleeping, !preview else {return}
@@ -158,7 +174,7 @@ import ServiceManagement
         guard !preview,!busy else {return}
         do {
             let normalized = input.isEmpty ? "" : try Endpoint(input).url.absoluteString
-            if isConnected && normalized == preferences.manualAddress {
+            if hasSession && normalized == preferences.manualAddress {
                 refresh(manual:true)
                 return
             }
@@ -194,8 +210,21 @@ import ServiceManagement
     func refresh(manual: Bool = false){
         guard !preview,!sleeping,work == nil else {return}
         run { [self] in
-            if signedIn, let provider {try await poll(provider,manual:manual);return}
-            let endpoint=try DeviceDiscovery.endpoint(manual:preferences.manualAddress,gateway:DeviceDiscovery.gateway())
+            let manualAddress = preferences.manualAddress
+            let gateway = manualAddress.isEmpty ? DeviceDiscovery.gateway() : nil
+            if pinnedSession && manualAddress.isEmpty && gateway == nil {
+                // On wake the default route can lag the interface. No request
+                // should leave this Mac until a usable route is present.
+                throw DeviceError.unreachable
+            }
+            let endpoint=try DeviceDiscovery.endpoint(manual:manualAddress,gateway:gateway)
+            if signedIn, let provider {
+                // Never carry a session to another management origin. The existing
+                // transport also checks the original TLS pin on new connections.
+                guard endpoint == identity?.endpoint else { throw DeviceError.unknownDevice }
+                try await poll(provider,manual:manual)
+                return
+            }
             address=endpoint.url.absoluteString
             provider?.close()
             let source=makeProvider(endpoint)
@@ -297,6 +326,7 @@ import ServiceManagement
         traffic.ingest(data,at:now);rates=traffic.rates
         if capabilities != enabled {capabilities=enabled}
         lastUpdate=now;monitor.reset()
+        if retryingRead { retryingRead=false }
         statusText=L("已连接","Connected")
         if let restartKey {
             if identity?.key == restartKey {actionMessage=L("已重新连接","Reconnected")}
@@ -306,6 +336,26 @@ import ServiceManagement
     }
     private func handle(_ error:DeviceError){
         let hadSession=signedIn
+        if pinnedSession && (error == .unreachable || error == .malformed) {
+            // A failed status GET is not evidence of a failed login. Keep the
+            // session, never display old speeds, and bound stale data to one retry.
+            monitor.failed()
+            retryingRead=true
+            errorText=error.localizedDescription
+            let recent = lastUpdate.map { (0...45).contains(Date().timeIntervalSince($0)) } ?? false
+            if monitor.failures == 1 && recent && snapshot != nil {
+                rates=[];traffic.reset();capabilities=DeviceCapabilities()
+                statusText=L("上次读数 · 重试中","Last reading · Retrying")
+            } else {
+                clearData()
+                statusText=L("正在重连设备","Reconnecting to device")
+            }
+            if error == .unreachable {
+                notifications.observe(nil,reachable:false,preferences:preferences,now:Date())
+            }
+            return
+        }
+        retryingRead=false
         signedIn=false
         clearData()
         provider?.close();provider=nil
@@ -320,8 +370,8 @@ import ServiceManagement
             autoSuppressed=true
         case .expired:
             if Date().timeIntervalSince(lastReauthentication)<60 {
+                // Suppress an automatic login loop, not the user's preference.
                 autoSuppressed=true
-                preferences.autoLogin=false
             }
             lastReauthentication=Date.distantPast
             identity=nil;monitor.reset()

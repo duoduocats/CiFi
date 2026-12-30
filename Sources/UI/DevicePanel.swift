@@ -175,7 +175,7 @@ struct DevicePanel: View {
     private var header: some View {
         HStack {
             DeviceHeading(device: model.snapshot, showIcon: true,
-                          status: model.isConnected ? nil : L("未连接", "Disconnected"))
+                          status: model.retryingRead ? model.statusText : (model.isConnected ? nil : L("未连接", "Disconnected")))
             if !model.isConnected && model.isRefreshing {
                 ProgressView().controlSize(.small)
             }

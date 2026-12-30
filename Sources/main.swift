@@ -102,7 +102,10 @@ import Combine
         let image=statusImage()
         guard let button=item.button else {return}
         if button.image !== image {button.image=image}
+        let stale = model.retryingRead && model.snapshot != nil
+        button.alphaValue = stale ? 0.6 : 1
         var label=image.accessibilityDescription ?? model.statusText
+        if stale { label = model.statusText + " · " + label }
         if let release=model.updater.available {
             label += L(" · CiFi \(release.version) 可更新", " · CiFi \(release.version) available")
         }
