@@ -152,15 +152,21 @@ struct DeviceHeading: View {
                 .frame(minWidth: 0, maxWidth: .infinity)
                 .frame(height: 46)
                 .layoutPriority(-1)
-            HStack(alignment: .bottom,spacing: 7) {
-                if compact, let radio {
-                    Text(radio).font(.system(size:23,weight:.bold,design:.rounded)).tracking(-0.6)
-                        .foregroundStyle(CiFiStyle.cobalt)
-                        .frame(height: 23)
-                }
-                if let level = device?.signalBars, (0...4).contains(level) { SignalBars(level: level) }
+            let level = device?.signalBars.flatMap { (0...4).contains($0) ? $0 : nil }
+            if compact, let radio, let level {
+                let icon = StatusImage.radioIcon(radio, level: level)
+                Image(nsImage: icon)
+                    .renderingMode(.template)
+                    .foregroundStyle(CiFiStyle.cobalt)
+                    .fixedSize()
+                    .accessibilityLabel(icon.accessibilityDescription ?? radio)
+            } else if compact, let radio {
+                // An unknown signal level is different from a measured zero.
+                Text(radio).font(.system(size: 23, weight: .bold, design: .rounded))
+                    .tracking(-0.6).foregroundStyle(CiFiStyle.cobalt).fixedSize()
+            } else if let level {
+                SignalBars(level: level).fixedSize()
             }
-            .fixedSize()
         }
         .foregroundStyle(CiFiStyle.ink)
     }

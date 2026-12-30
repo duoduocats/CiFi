@@ -2,9 +2,9 @@ import AppKit
 import CoreText
 
 /// Coordinates are in points from the bottom-left of the 18 pt menu template.
-/// A centered network label shares the width of four short signal bars.
+/// The network label and the four signal ticks share one 20 pt slot.
 enum RadioLayout {
-    static func height(_ index: Int) -> CGFloat { [2.5, 4, 5.5, 7][index] }
+    static let width: CGFloat = 20
     static func canCombine(_ name: String) -> Bool {
         ["2G", "3G", "4G", "5G", "NR"].contains(name.uppercased())
     }
@@ -13,6 +13,7 @@ enum RadioLayout {
 @MainActor enum StatusImage {
     private static let height: CGFloat = 18
     private static var cache: (parts: [Part], compact: Bool, image: NSImage)?
+    private static var radioCache: (name: String, level: Int, image: NSImage)?
     private static var batteryCache: (level: Int, charging: Bool, image: NSImage)?
 
     private enum Part: Equatable {
@@ -24,7 +25,7 @@ enum RadioLayout {
             switch self {
             case .bars: return 15
             case .network(let name): return name.count <= 3 ? (compact ? 19 : 20) : (compact ? 34 : 48)
-            case .radio: return compact ? 20 : 22
+            case .radio: return RadioLayout.width + (compact ? 0 : 2)
             case .battery: return compact ? 35 : 54
             case .duplex: return 53
             case .upload, .download: return compact ? 53 : 63
@@ -141,10 +142,57 @@ enum RadioLayout {
         return icon
     }
 
-    private static func template(width: CGFloat, draw: (CGContext, CGFloat) -> Void) -> NSImage {
-        let size = NSSize(width: width, height: height)
+    /// The settings banner and popover use a double-size version of the same
+    /// vector paths. Cache the result independently of changing transfer rates.
+    static func radioIcon(_ name: String, level: Int) -> NSImage {
+        if let hit = radioCache, hit.name == name, hit.level == level { return hit.image }
+        let image = template(width: RadioLayout.width + 2, magnification: 2) { c, scale in
+            c.translateBy(x: 1, y: 0)
+            radio(name, level: level, scale: scale, in: c)
+        }
+        image.accessibilityDescription = Part.radio(name, level).description
+        radioCache = (name, level, image)
+        return image
+    }
+
+    private static let radioFont: NSFont = {
+        let font = NSFont.monospacedDigitSystemFont(ofSize: 13.7, weight: .bold)
+        return font.fontDescriptor.withDesign(.rounded).flatMap {
+            NSFont(descriptor: $0, size: font.pointSize)
+        } ?? font
+    }()
+
+    private static func radio(_ name: String, level: Int, scale: CGFloat, in c: CGContext) {
+        let label = NSAttributedString(string: name, attributes: [
+            .font: radioFont, .kern: -radioFont.pointSize * 0.026, .foregroundColor: NSColor.black
+        ])
+        let line = CTLineCreateWithAttributedString(label)
+        let box = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
+        guard box.width > 0, box.height > 0 else { return }
+        // Center the actual glyph outlines rather than the text's line height.
+        let fit = min(1, 18.5 / box.width)
+        func snap(_ value: CGFloat) -> CGFloat { (value * scale).rounded() / scale }
+        c.saveGState()
+        c.translateBy(x: snap(9.6 - box.width * fit / 2), y: snap(11.6 - box.height / 2))
+        c.scaleBy(x: fit, y: 1)
+        c.textMatrix = .identity
+        c.textPosition = CGPoint(x: -box.minX, y: -box.minY)
+        CTLineDraw(line, c)
+        c.restoreGState()
+
+        for i in 0..<4 {
+            let rect = CGRect(x: i * 5, y: 1, width: 4, height: 3)
+            c.setAlpha(i < level ? 1 : 0.235)
+            c.addPath(CGPath(roundedRect: rect, cornerWidth: 1.35, cornerHeight: 1.35, transform: nil))
+            c.fillPath()
+        }
+    }
+
+    private static func template(width: CGFloat, magnification: CGFloat = 1, draw: (CGContext, CGFloat) -> Void) -> NSImage {
+        let size = NSSize(width: width * magnification, height: height * magnification)
         let image = NSImage(size: size)
-        for scale: CGFloat in [1, 2] {
+        for backingScale: CGFloat in [1, 2] {
+            let scale = backingScale * magnification
             guard let c = CGContext(data: nil, width: Int(width * scale), height: Int(height * scale),
                                     bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
                                     bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { continue }
@@ -219,14 +267,8 @@ enum RadioLayout {
 
         switch part {
         case .radio(let name, let level):
-            text(name, x: 0, y: 13, span: width - 1, size: 10.5, weight: .bold)
-            for i in 0..<4 {
-                let x = CGFloat(i * 5 + (compact ? 0 : 1))
-                let rect = CGRect(x: x, y: 1, width: 4, height: RadioLayout.height(i))
-                c.setAlpha(i < level ? 1 : 0.28)
-                c.addPath(CGPath(roundedRect: rect, cornerWidth: 1.4, cornerHeight: 1.4, transform: nil))
-                c.fillPath()
-            }
+            c.translateBy(x: (width - RadioLayout.width) / 2, y: 0)
+            radio(name, level: level, scale: scale, in: c)
         case .duplex(let up, let down, let upFirst):
             rate(up, up: true, center: upFirst ? 13.5 : 4.5)
             rate(down, up: false, center: upFirst ? 4.5 : 13.5)

@@ -93,6 +93,34 @@ import AppKit
             precondition((first.size.width < 70) == mode)
         }
     }
+    // The four equal-size ticks sit below the label. Check each center
+    // and the transparent gap to its right, including the doubled panel art.
+    for family in ["2G", "3G", "4G", "5G", "NR"] {
+        sample.network = family
+        for level in 0...4 {
+            sample.signalBars = level
+            let tray = render([.network, .signal], compact: true)
+            let regular = render([.signal, .network])
+            let panel = StatusImage.radioIcon(family, level: level)
+            precondition(panel === StatusImage.radioIcon(family, level: level))
+            precondition(panel.accessibilityDescription == tray.accessibilityDescription)
+            precondition(panel.isTemplate && panel.size == NSSize(width: 44, height: 36))
+            for (icon, inset, factor) in [(tray, 1, 1), (regular, 2, 1), (panel, 1, 2)] {
+                for backing in 1...2 {
+                    let unit = factor * backing
+                    let rep = icon.representations.first { $0.pixelsHigh == 18 * unit } as! NSBitmapImageRep
+                    for i in 0..<4 {
+                        let start = (inset + i * 5) * unit
+                        let y = rep.pixelsHigh - 3 * unit
+                        let tick = rep.colorAt(x: start + 2 * unit, y: y)!.alphaComponent
+                        precondition(i < level ? tick > 0.98 : (0.22...0.25).contains(tick))
+                        precondition(rep.colorAt(x: start + 4 * unit, y: y)!.alphaComponent == 0)
+                    }
+                }
+            }
+        }
+    }
+    sample.network = "5G"
     // A charging indicator must not change the level shown inside the cell.
     // Check the actual template pixels so a fixed "full" artwork fails the test.
     for scale in 1...2 {
