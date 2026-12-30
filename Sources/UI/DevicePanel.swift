@@ -57,16 +57,15 @@ enum RadioMetric: String, CaseIterable {
 
 private enum PanelStyle {
     static let width: CGFloat = 350
-    static let inset: CGFloat = 16
-    static let summary = Font.system(size: 16, weight: .semibold)
-    static let number = Font.system(size: 27, weight: .semibold, design: .rounded).monospacedDigit()
+    static let inset: CGFloat = 18
+    static let number = Font.system(size: 31, weight: .semibold, design: .rounded).monospacedDigit()
     static let detail = Font.system(size: 13, weight: .medium)
     static let caption = Font.system(size: 12)
     static let up = CiFiStyle.teal
     static let down = CiFiStyle.accent
 
     static var rule: some View {
-        Rectangle().fill(CiFiStyle.line).frame(height: 1)
+        Divider().overlay(CiFiStyle.line).accessibilityHidden(true)
     }
 
     static func decimal(_ value: Double) -> String {
@@ -114,9 +113,13 @@ struct DevicePanel: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            header
-            if let device = model.snapshot, model.isConnected {
-                overview(device)
+            VStack(spacing: 0) {
+                header
+                if let device = model.snapshot { overview(device) }
+            }
+            .background {
+                LinearGradient(colors: [CiFiStyle.mist.opacity(0.78), CiFiStyle.paper],
+                               startPoint: .top, endPoint: .bottom)
             }
             ScrollViewReader { reader in
                 ScrollView(.vertical) {
@@ -130,7 +133,7 @@ struct DevicePanel: View {
                         })
                 }
                 .scrollBounceBehavior(.basedOnSize)
-                .frame(height: min(measuredHeight, 458))
+                .frame(height: min(measuredHeight, 446))
                 .task(id: section) {
                     guard let section else { return }
                     await Task.yield()
@@ -148,7 +151,7 @@ struct DevicePanel: View {
         .fixedSize(horizontal: true, vertical: true)
         .foregroundStyle(CiFiStyle.ink)
         .tint(CiFiStyle.accent)
-        .background(CiFiStyle.canvas.opacity(reduceTransparency || contrast == .increased ? 1 : 0.84))
+        .background(CiFiStyle.paper.opacity(reduceTransparency || contrast == .increased ? 1 : 0.96))
         .onDisappear { if section == .clients { section = nil } }
         .onChange(of: model.address) { _, _ in section = nil; pending = nil }
         .onChange(of: model.isConnected) { _, connected in
@@ -170,60 +173,25 @@ struct DevicePanel: View {
     }
 
     private var header: some View {
-        HStack(spacing: 9) {
-            Image(nsImage: NSApp.applicationIconImage)
-                .resizable().interpolation(.high).frame(width: 40, height: 40)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-                let title = nonempty(model.snapshot?.name) ?? "CiFi"
-                // The product suffix describes hardware. The signal glyph is the current radio.
-                let shortTitle = badgeNetwork != nil && title == "Photonicat 2 5G" ? "Photonicat 2" : title
-                Text(shortTitle).font(PanelStyle.summary).lineLimit(1).truncationMode(.middle)
-                    .help(title).accessibilityLabel(title)
-                let secondary = [nonempty(model.snapshot?.carrier), badgeNetwork == nil ? nonempty(model.snapshot?.network) : nil]
-                    .compactMap { $0 }.joined(separator: " · ")
-                if !secondary.isEmpty {
-                    Text(secondary).font(PanelStyle.caption).foregroundStyle(CiFiStyle.secondary).lineLimit(1).help(secondary)
-                }
-            }
-            Spacer(minLength: 2)
-            if model.isConnected {
-                let online = model.snapshot?.online
-                let text = online == true ? L("在线", "Online") :
-                    online == false ? L("离线", "Offline") : L("已连接", "Connected")
-                let color = online == false ? CiFiStyle.orange : CiFiStyle.teal
-                HStack(spacing: 5) {
-                    Circle().frame(width: 6, height: 6)
-                    Text(text)
-                }
-                .font(PanelStyle.caption.weight(.semibold))
-                .foregroundStyle(color)
-                .padding(.vertical, 4).padding(.horizontal, 8)
-                .background(color.opacity(0.10), in: Capsule())
-                .fixedSize()
-                .accessibilityElement(children: .combine)
-            } else if model.isRefreshing {
+        HStack {
+            DeviceHeading(device: model.snapshot, showIcon: true,
+                          status: model.isConnected ? nil : L("未连接", "Disconnected"))
+            if !model.isConnected && model.isRefreshing {
                 ProgressView().controlSize(.small)
             }
         }
-        .padding(.horizontal, PanelStyle.inset)
-        .padding(.vertical, 13)
-    }
-
-    // Keep longer radio descriptions intact in the subtitle.
-    private var badgeNetwork: String? {
-        guard let bars = model.snapshot?.signalBars, (0...4).contains(bars),
-              let name = nonempty(model.snapshot?.network), RadioLayout.canCombine(name) else { return nil }
-        return name
+        .padding(.leading, PanelStyle.inset - 4)
+        .padding(.trailing, PanelStyle.inset)
+        .padding(.top, 13).padding(.bottom, 8)
     }
 
     @ViewBuilder private var content: some View {
-        VStack(alignment: .leading, spacing: CiFiStyle.gap) {
+        VStack(alignment: .leading, spacing: 3) {
             if let device = model.snapshot, model.isConnected {
                 liveMetrics(device)
-                controls
+                controls.padding(.bottom, 7)
                 feedback
-                let clientSummary = device.connectedCount.map { L("Wi-Fi · \($0) 台", "Wi-Fi · \($0)") } ?? ""
+                let clientSummary = device.connectedCount.map { L("\($0) 台", "\($0)") } ?? ""
                 disclosure(.clients, L("在线设备", "Connected devices"), icon: "laptopcomputer.and.iphone",
                            summary: clientSummary) {
                     clientDetails(device.clientReport)
@@ -234,14 +202,15 @@ struct DevicePanel: View {
                 }
                 if !radios.isEmpty {
                     disclosure(.signal, L("信号详情", "Signal details"), icon: "antenna.radiowaves.left.and.right",
-                               summary: radios.map(\.technology).joined(separator: " · ")) {
+                               summary: radios.map { [$0.technology, $0.band].compactMap { $0 }.joined(separator: " ") }.joined(separator: " · ")) {
                         ForEach(radios.indices, id: \.self) { index in radioTable(radios[index]) }
                     }
                 }
                 if [model.address, device.wanIPv4, device.ipv6, device.dns, device.ssid, device.firmware].contains(where: { nonempty($0) != nil })
                     || device.uptime != nil || device.connectionTime != nil {
-                    disclosure(.network, L("网络信息", "Network information"), icon: "network") {
-                        VStack(spacing: 7) {
+                    disclosure(.network, L("网络信息", "Network information"), icon: "network",
+                               summary: PanelStyle.duration(device.uptime).map { L("运行 " + $0, "Up " + $0) } ?? "") {
+                        VStack(spacing: 9) {
                             row(L("管理地址", "Management"), model.address)
                             row("WAN IP", device.wanIPv4)
                             row("IPv6", device.ipv6)
@@ -251,6 +220,7 @@ struct DevicePanel: View {
                             row(L("连接时长", "Connected for"), PanelStyle.duration(device.connectionTime))
                             row(L("固件版本", "Firmware"), device.firmware)
                         }
+                        .padding(12).background(CiFiStyle.inset, in: RoundedRectangle(cornerRadius: CiFiStyle.fieldRadius))
                     }
                 }
             } else {
@@ -301,9 +271,11 @@ struct DevicePanel: View {
             iconButton("gearshape", L("设置", "Settings"), settings)
             iconButton("power", L("退出 CiFi", "Quit CiFi"), quit)
         }
-        .tint(CiFiStyle.ink)
-        .padding(.horizontal, PanelStyle.inset - 4)
-        .padding(.vertical, 7)
+        .font(.system(size: 12, weight: .medium))
+        .tint(CiFiStyle.secondary)
+        .padding(.horizontal, PanelStyle.inset - 5)
+        .padding(.vertical, 6)
+        .background(CiFiStyle.canvas)
     }
 
     private func iconButton(_ icon: String, _ title: String, _ action: @escaping () -> Void) -> some View {
@@ -325,32 +297,14 @@ struct DevicePanel: View {
         let temperature = device.temperature.flatMap { $0.isFinite ? $0 : nil }
         let bars = device.signalBars.flatMap { (0...4).contains($0) ? $0 : nil }
         if bars != nil || strength != nil || battery != nil || device.charging != nil || temperature != nil || device.connectedCount != nil {
-            HStack(spacing: 8) {
-                if let bars {
-                    Group {
-                        if let network = badgeNetwork {
-                            CiFiRadioGlyph(level: bars, network: network, size: 19)
-                        } else {
-                            HStack(alignment: .bottom, spacing: 2) {
-                                ForEach(0..<4) { i in
-                                    RoundedRectangle(cornerRadius: 1, style: .continuous)
-                                        .frame(width: 3, height: CGFloat(5 + i * 4))
-                                        .opacity(i < bars ? 1 : 0.26)
-                                }
-                            }
-                            .accessibilityLabel(L("蜂窝信号 \(bars) / 4", "Cellular signal \(bars) of 4"))
-                        }
-                    }
-                    .foregroundStyle(CiFiStyle.accent)
-                    .help(L("设备蜂窝信号 \(bars) / 4", "Device cellular signal \(bars) of 4"))
-                    if let strength, let grade = RadioMetric.rsrp.grade(strength) {
-                        Text(grade.title).foregroundStyle(grade == .poor ? CiFiStyle.orange : CiFiStyle.ink).help("RSRP  \(PanelStyle.decimal(strength)) dBm")
-                    } else {
-                        Text("\(bars)/4")
-                    }
-                } else if let strength {
-                    Label("\(PanelStyle.decimal(strength)) dBm", systemImage: "antenna.radiowaves.left.and.right")
-                        .help("RSRP · " + RadioMetric.rsrp.hint)
+            HStack(spacing: 6) {
+                if let strength, let grade = RadioMetric.rsrp.grade(strength) {
+                    Label(grade.title, systemImage: "antenna.radiowaves.left.and.right")
+                        .foregroundStyle(grade == .poor ? CiFiStyle.orange : CiFiStyle.ink)
+                        .help("RSRP  \(PanelStyle.decimal(strength)) dBm")
+                } else if let bars {
+                    Label("\(bars)/4", systemImage: "antenna.radiowaves.left.and.right")
+                        .help(L("设备蜂窝信号", "Device cellular signal"))
                 }
                 if let battery {
                     Spacer(minLength: 0)
@@ -386,10 +340,12 @@ struct DevicePanel: View {
             }
             .font(PanelStyle.detail.monospacedDigit())
             .lineLimit(1).minimumScaleFactor(0.8)
-            .padding(.top, 11).padding(.bottom, 14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .overlay(alignment: .top) { PanelStyle.rule }
-            .padding(.horizontal, PanelStyle.inset + 2)
+            .labelStyle(ReadingLabel())
+            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity, alignment: .center)
+            .overlay(alignment: .bottom) { PanelStyle.rule }
+            .padding(.horizontal, PanelStyle.inset)
+            .padding(.bottom, 4)
         }
     }
 
@@ -447,28 +403,27 @@ struct DevicePanel: View {
     @ViewBuilder private func liveMetrics(_ device: DeviceSnapshot) -> some View {
         let hasTraffic = device.sessionBytes != nil || device.todayBytes != nil || device.monthBytes != nil
         if model.rates.last != nil || hasTraffic {
-            VStack(spacing: 12) {
-                if let last = model.rates.last {
-                    speeds(last)
-                    if hasTraffic { PanelStyle.rule }
+            VStack(spacing: 14) {
+                if let last = model.rates.last { speeds(last) }
+                if hasTraffic {
+                    traffic(device)
+                        .padding(.vertical, 11)
+                        .background(CiFiStyle.inset, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
-                traffic(device)
             }
-            .padding(.horizontal, 14).padding(.vertical, 13)
-            .cifiSurface()
+            .padding(.top, 12).padding(.bottom, 9)
         }
     }
 
     private func speeds(_ current: SpeedSample) -> some View {
         let unit = model.preferences.unit
-        return VStack(spacing: 8) {
-            HStack(spacing: 16) {
+        return VStack(spacing: 12) {
+            HStack(spacing: 20) {
                 rate(L("下载", "Download"), unit.format(current.down, rate: true), "arrow.down", PanelStyle.down)
-                Rectangle().fill(CiFiStyle.line).frame(width: 1, height: 38)
                 rate(L("上传", "Upload"), unit.format(current.up, rate: true), "arrow.up", PanelStyle.up)
             }
             if model.rates.count > 1 {
-                SpeedGraph(samples: model.rates, unit: unit)
+                SpeedGraph(samples: model.rates, unit: unit).frame(height: 103)
             }
         }
     }
@@ -476,14 +431,14 @@ struct DevicePanel: View {
     private func rate(_ title: String, _ value: String, _ symbol: String, _ color: Color) -> some View {
         let parts = value.split(maxSplits: 1, whereSeparator: \.isWhitespace)
         return VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 4) {
-                Image(systemName: symbol).font(.system(size: 11, weight: .bold))
-                    .frame(width: 18, height: 18)
-                    .background(color.opacity(0.12), in: Circle())
-                Text(title).fontWeight(.semibold)
-            }.font(PanelStyle.caption).foregroundStyle(color)
+            HStack(spacing: 5) {
+                Image(systemName: symbol + ".circle.fill")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(color)
+                Text(title).font(.system(size: 12, weight: .medium)).foregroundStyle(CiFiStyle.secondary)
+            }
             HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(String(parts.first ?? "")).font(PanelStyle.number)
+                Text(String(parts.first ?? "")).font(PanelStyle.number).tracking(-0.7)
                 if parts.count > 1 {
                     Text(String(parts[1])).font(PanelStyle.caption).foregroundStyle(CiFiStyle.secondary)
                 }
@@ -599,17 +554,19 @@ struct DevicePanel: View {
                 toggle(key)
             } label: {
                 HStack(spacing: 8) {
-                    Image(systemName: icon).frame(width: 18).foregroundStyle(CiFiStyle.secondary)
+                    Image(systemName: icon).font(.system(size: 14, weight:.medium))
+                        .frame(width: 20).foregroundStyle(expanded ? CiFiStyle.accent : CiFiStyle.secondary)
                     Text(title)
                     Spacer(minLength: 3)
                     if !summary.isEmpty {
-                        Text(summary).lineLimit(1).font(PanelStyle.caption).foregroundStyle(CiFiStyle.secondary)
+                        Text(summary).lineLimit(1).font(PanelStyle.caption.monospacedDigit()).foregroundStyle(CiFiStyle.muted)
+                            .help(summary)
                     }
                     Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
-                        .rotationEffect(.degrees(expanded ? 90 : 0)).foregroundStyle(CiFiStyle.secondary)
+                        .rotationEffect(.degrees(expanded ? 90 : 0)).foregroundStyle(CiFiStyle.muted)
                 }
-                .padding(.horizontal, 6)
-                .frame(minHeight: 30).contentShape(Rectangle())
+                .padding(.horizontal, 4)
+                .frame(minHeight: 34).contentShape(Rectangle())
             }
             .buttonStyle(PanelPressStyle())
             .accessibilityValue(expanded ? L("已展开", "Expanded") : L("已收起", "Collapsed"))
@@ -657,6 +614,15 @@ struct DevicePanel: View {
         }
         .padding(10)
         .background(CiFiStyle.inset, in: RoundedRectangle(cornerRadius: CiFiStyle.fieldRadius))
+    }
+}
+
+private struct ReadingLabel: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 4) {
+            configuration.icon.font(.system(size: 13, weight: .medium)).foregroundStyle(CiFiStyle.secondary)
+            configuration.title
+        }
     }
 }
 
@@ -725,108 +691,5 @@ private struct PanelUpdateButton: View {
         }
         .buttonStyle(.borderless).help(title).accessibilityLabel(title)
         .accessibilityIdentifier("panel-update")
-    }
-}
-
-private struct SpeedGraph: View {
-    let samples: [SpeedSample]
-    let unit: TrafficUnit
-    @State private var pointer: CGFloat?
-
-    var body: some View {
-        if let last = samples.last {
-            let recent = samples.filter { (0...TrafficStatistics.historySeconds).contains(last.date.timeIntervalSince($0.date)) }
-            let peak = recent.reduce(1.0) { max($0, $1.down, $1.up) }
-            let hover = pointer.flatMap { fraction -> SpeedSample? in
-                let date = last.date.addingTimeInterval(-TrafficStatistics.historySeconds * (1 - Double(fraction)))
-                let nearest = recent.min { abs($0.date.timeIntervalSince(date)) < abs($1.date.timeIntervalSince(date)) }
-                guard let nearest, abs(nearest.date.timeIntervalSince(date)) <= TrafficStatistics.maximumLineGap / 2 else { return nil }
-                return nearest
-            }
-            VStack(spacing: 4) {
-                GeometryReader { geometry in
-                    Canvas { context, size in
-                        let area = CGRect(origin: .zero, size: size).insetBy(dx: 3, dy: 4)
-                        func x(_ date: Date) -> CGFloat {
-                            area.maxX - area.width * CGFloat(last.date.timeIntervalSince(date) / TrafficStatistics.historySeconds)
-                        }
-                        for level in [area.minY, area.midY, area.maxY] {
-                            var guide = Path()
-                            guide.move(to: CGPoint(x: area.minX, y: level))
-                            guide.addLine(to: CGPoint(x: area.maxX, y: level))
-                            context.stroke(guide, with: .color(CiFiStyle.grid), style: StrokeStyle(lineWidth: 0.8, dash: [2, 3]))
-                        }
-                        if let hover {
-                            let x = x(hover.date)
-                            let mark = Path(CGRect(x: x-0.5, y: area.minY, width: 1, height: area.height))
-                            context.fill(mark, with: .color(CiFiStyle.muted.opacity(0.55)))
-                        }
-                        func line(_ field: KeyPath<SpeedSample, Double>, _ color: Color, dashed: Bool) {
-                            var path = Path()
-                            var previousDate: Date?
-                            var previousPoint: CGPoint?
-                            var selected: CGPoint?
-                            var fill = Path()
-                            for sample in recent {
-                                let raw = sample[keyPath: field]
-                                guard raw.isFinite, raw >= 0 else { continue }
-                                let point = CGPoint(x: x(sample.date), y: area.maxY - area.height * CGFloat(raw / peak))
-                                if let previousDate, sample.date.timeIntervalSince(previousDate) <= TrafficStatistics.maximumLineGap {
-                                    path.addLine(to: point)
-                                    if let old = previousPoint {
-                                        fill.move(to: CGPoint(x: old.x, y: area.maxY))
-                                        fill.addLine(to: old)
-                                        fill.addLine(to: point)
-                                        fill.addLine(to: CGPoint(x: point.x, y: area.maxY))
-                                        fill.closeSubpath()
-                                    }
-                                } else {
-                                    path.move(to: point)
-                                }
-                                previousDate = sample.date
-                                previousPoint = point
-                                if sample.date == (hover?.date ?? last.date) { selected = point }
-                            }
-                            let stroke = StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round, dash: dashed ? [3, 3] : [])
-                            context.fill(fill, with: .color(color.opacity(dashed ? 0.045 : 0.085)))
-                            context.stroke(path, with: .color(color), style: stroke)
-                            if let point = selected {
-                                let bounds = CGRect(x: point.x-2.5, y: point.y-2.5, width: 5, height: 5)
-                                context.fill(Path(ellipseIn: bounds.insetBy(dx: -1, dy: -1)), with: .color(CiFiStyle.surface))
-                                context.fill(Path(ellipseIn: bounds), with: .color(color))
-                            }
-                        }
-                        line(\.down, PanelStyle.down, dashed: false)
-                        line(\.up, PanelStyle.up, dashed: true)
-                    }
-                    .contentShape(Rectangle())
-                    .onContinuousHover { phase in
-                        switch phase {
-                        case .active(let point): pointer = min(1, max(0, (point.x - 3) / max(1, geometry.size.width - 6)))
-                        case .ended: pointer = nil
-                        }
-                    }
-                }
-                .frame(height: 72)
-                HStack {
-                    if let hover {
-                        Text(hover.date, format: .dateTime.hour().minute().second())
-                        Spacer()
-                        Label(unit.format(hover.down, rate: true), systemImage: "arrow.down")
-                        Label(unit.format(hover.up, rate: true), systemImage: "arrow.up")
-                    } else {
-                        Text(L("过去 60 秒", "Last 60 seconds"))
-                        Spacer()
-                        Text(L("现在", "Now"))
-                    }
-                }
-                .font(PanelStyle.caption.monospacedDigit()).foregroundStyle(CiFiStyle.secondary)
-                .lineLimit(1).minimumScaleFactor(0.8)
-            }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(L("最近 60 秒上下行速率", "Upload and download rates for the last 60 seconds"))
-            .accessibilityValue(L("下载峰值 \(unit.format(recent.map(\.down).max() ?? last.down, rate: true))，上传峰值 \(unit.format(recent.map(\.up).max() ?? last.up, rate: true))",
-                                  "Peak download \(unit.format(recent.map(\.down).max() ?? last.down, rate: true)), peak upload \(unit.format(recent.map(\.up).max() ?? last.up, rate: true))"))
-        }
     }
 }

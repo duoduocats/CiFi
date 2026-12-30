@@ -2,9 +2,9 @@ import AppKit
 import CoreText
 
 /// Coordinates are in points from the bottom-left of the 18 pt menu template.
-/// The two-character label uses the otherwise empty corner over the shorter bars.
+/// A centered network label shares the width of four short signal bars.
 enum RadioLayout {
-    static func height(_ index: Int) -> CGFloat { [3, 4, 6, 14][index] }
+    static func height(_ index: Int) -> CGFloat { [2.5, 4, 5.5, 7][index] }
     static func canCombine(_ name: String) -> Bool {
         ["2G", "3G", "4G", "5G", "NR"].contains(name.uppercased())
     }
@@ -26,10 +26,10 @@ enum RadioLayout {
             case .network(let name): return name.count <= 3 ? (compact ? 19 : 20) : (compact ? 34 : 48)
             case .radio: return compact ? 20 : 22
             case .battery: return compact ? 35 : 54
-            case .duplex: return 55
-            case .upload, .download: return compact ? 55 : 69
+            case .duplex: return 53
+            case .upload, .download: return compact ? 53 : 63
             case .temperature: return compact ? 32 : 41
-            case .today: return compact ? 49 : 62
+            case .today: return compact ? 49 : 55
             }
         }
 
@@ -164,33 +164,41 @@ enum RadioLayout {
     }
 
     private static func draw(_ part: Part, width: CGFloat, compact: Bool, scale: CGFloat, in c: CGContext) {
+        @discardableResult
         func text(_ content: String, x: CGFloat, y: CGFloat, span: CGFloat,
-                  size: CGFloat, weight: NSFont.Weight, alignedLeft: Bool = false) {
+                  size: CGFloat, weight: NSFont.Weight, alignedLeft: Bool = false) -> CGFloat {
             let font = NSFont.monospacedDigitSystemFont(ofSize: size, weight: weight)
             let line = CTLineCreateWithAttributedString(NSAttributedString(
                 string: content, attributes: [.font: font, .foregroundColor: NSColor.black]))
             let box = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
-            guard box.width > 0, box.height > 0 else { return }
+            guard box.width > 0, box.height > 0 else { return x }
             let fit = min(1, span / box.width)
             let left = x + (alignedLeft ? 0 : (span - box.width * fit) / 2)
+            let start = (left * scale).rounded() / scale
             c.saveGState()
-            c.translateBy(x: (left * scale).rounded() / scale,
+            c.translateBy(x: start,
                           y: ((y - font.capHeight / 2) * scale).rounded() / scale)
             c.scaleBy(x: fit, y: 1)
             c.textMatrix = .identity
             c.textPosition = .init(x: -box.minX, y: 0)
             CTLineDraw(line, c)
             c.restoreGState()
+            return start
         }
 
         func label(_ value: String, after left: CGFloat = 0, bold: Bool = false) {
-            text(compact ? value.replacingOccurrences(of: " ", with: "") : value,
-                 x: left, y: height / 2, span: width - left,
-                 size: compact ? 11.5 : 12.5, weight: bold ? .semibold : .medium)
+            let content = compact ? value.replacingOccurrences(of: " ", with: "\u{2009}") : value
+            let start = text(content, x: left, y: height / 2, span: width - left,
+                             size: compact ? 11.5 : 12.5, weight: bold ? .semibold : .medium)
+            // Center the icon and value as one group, even for a short "0 B/s".
+            if left > 0 { c.translateBy(x: start - left, y: 0) }
         }
 
         func rate(_ value: String, up: Bool, center: CGFloat) {
             let y = center + (up ? 3 : -3)
+            c.saveGState()
+            c.translateBy(x: 1, y: 0)
+            defer { c.restoreGState() }
             c.setLineWidth(1.25)
             c.move(to: .init(x: 3.5, y: 2 * center - y))
             c.addLine(to: .init(x: 3.5, y: y))
@@ -198,21 +206,25 @@ enum RadioLayout {
             c.addLine(to: .init(x: 3.5, y: y))
             c.addLine(to: .init(x: 6, y: center))
             c.strokePath()
-            text(value.replacingOccurrences(of: " ", with: ""), x: 9, y: center, span: width - 9,
-                 size: 9.3, weight: .semibold, alignedLeft: true)
+            // A fixed unit column keeps both directions aligned during refreshes.
+            let parts = value.split(maxSplits: 1, whereSeparator: \.isWhitespace)
+            guard parts.count == 2 else {
+                text(value, x: 9, y: center, span: width - 10, size: 9.5, weight: .semibold)
+                return
+            }
+            text(String(parts[0]), x: 9, y: center, span: 17, size: 9.5, weight: .semibold)
+            c.setAlpha(0.87)
+            text(String(parts[1]), x: 28, y: center, span: width - 30, size: 9.3, weight: .medium, alignedLeft: true)
         }
 
         switch part {
         case .radio(let name, let level):
-            // Leave a device pixel before the leading numeral at 1×. Its
-            // antialiased edge can extend beyond the optical glyph bounds.
-            let inset: CGFloat = compact && scale == 1 ? 0.5 : 0
-            text(name, x: inset, y: 13, span: compact ? 14 : 16, size: compact ? 10.2 : 10.8, weight: .bold)
+            text(name, x: 0, y: 13, span: width - 1, size: 10.5, weight: .bold)
             for i in 0..<4 {
-                let x = CGFloat(i * (compact ? 5 : 6)) + (compact && i == 3 ? 1 : 0)
+                let x = CGFloat(i * 5 + (compact ? 0 : 1))
                 let rect = CGRect(x: x, y: 1, width: 4, height: RadioLayout.height(i))
-                c.setAlpha(i < level ? 1 : 0.3)
-                c.addPath(CGPath(roundedRect: rect, cornerWidth: 1, cornerHeight: 1, transform: nil))
+                c.setAlpha(i < level ? 1 : 0.28)
+                c.addPath(CGPath(roundedRect: rect, cornerWidth: 1.4, cornerHeight: 1.4, transform: nil))
                 c.fillPath()
             }
         case .duplex(let up, let down, let upFirst):
@@ -231,25 +243,12 @@ enum RadioLayout {
             if compact {
                 // Keep the percentage inside the outline. The cap changes into a bolt
                 // during charging without affecting the width of the status item.
-                c.setLineWidth(1.1)
-                c.addPath(CGPath(roundedRect: CGRect(x: 0.5, y: 1.5, width: 29, height: 15),
+                c.setLineWidth(1)
+                c.addPath(CGPath(roundedRect: CGRect(x: 0.5, y: 1.5, width: 28, height: 15),
                                  cornerWidth: 4, cornerHeight: 4, transform: nil))
                 c.strokePath()
-                if charging == true {
-                    c.move(to: CGPoint(x: 34.5, y: 15))
-                    c.addLine(to: CGPoint(x: 30.75, y: 8))
-                    c.addLine(to: CGPoint(x: 32.8, y: 8))
-                    c.addLine(to: CGPoint(x: 31.4, y: 3))
-                    c.addLine(to: CGPoint(x: 35, y: 10))
-                    c.addLine(to: CGPoint(x: 33, y: 10))
-                    c.closePath()
-                    c.fillPath()
-                } else {
-                    c.addPath(CGPath(roundedRect: CGRect(x: 31, y: 6.5, width: 2, height: 5),
-                                     cornerWidth: 1, cornerHeight: 1, transform: nil))
-                    c.fillPath()
-                }
-                text("\(value)%", x: 2, y: 9, span: 26, size: 11, weight: .semibold)
+                terminal(after: 29, charging: charging == true, in: c)
+                text("\(value)%", x: 3, y: 9, span: 23, size: 11, weight: .semibold)
             } else {
                 battery(value, charging: charging == true, in: c)
                 text("\(value)%", x: 25, y: 9, span: 28, size: 12.5, weight: .medium, alignedLeft: true)
@@ -257,16 +256,17 @@ enum RadioLayout {
         case .temperature(let text):
             label(compact ? text.replacingOccurrences(of: "°C", with: "°") : text)
         case .today(let text):
-            c.setLineWidth(1.35)
-            c.addPath(CGPath(roundedRect: CGRect(x: 0.8, y: 3.8, width: 10, height: 10),
+            label(text, after: 15)
+            c.setLineWidth(1.4)
+            c.addPath(CGPath(roundedRect: CGRect(x: 0.75, y: 3.25, width: 10.5, height: 10.5),
                              cornerWidth: 2, cornerHeight: 2, transform: nil))
-            c.move(to: .init(x: 1, y: 10.4)); c.addLine(to: .init(x: 10.5, y: 10.4))
-            for x: CGFloat in [3.5, 8] {
+            c.move(to: .init(x: 1, y: 10.5)); c.addLine(to: .init(x: 11, y: 10.5))
+            for x: CGFloat in [3.5, 8.5] {
                 c.move(to: .init(x: x, y: 12.7)); c.addLine(to: .init(x: x, y: 15))
             }
             c.strokePath()
-            label(text, after: 15)
         case .upload(let text), .download(let text):
+            label(text, after: 12)
             let up = part == .upload(text)
             let top: CGFloat = up ? 14 : 4
             let shoulder: CGFloat = up ? 10.5 : 7.5
@@ -275,7 +275,6 @@ enum RadioLayout {
             c.move(to: .init(x: 1, y: shoulder)); c.addLine(to: .init(x: 4.5, y: top))
             c.addLine(to: .init(x: 8, y: shoulder))
             c.strokePath()
-            label(text, after: 12)
         }
     }
 

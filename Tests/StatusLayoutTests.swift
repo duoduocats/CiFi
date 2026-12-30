@@ -61,6 +61,27 @@ import AppKit
                 }
             }
         }
+        let six = defaults + [.upload,.download,.today]
+        let all = render(six, compact: mode, speed: rates)
+        precondition(all.size.width == (mode ? 171 : 279))
+        precondition(all.size == render(six, compact: mode, speed: slow).size)
+        for scale in 1...2 {
+            // Changing bar count must not touch the centered network label.
+            sample.signalBars = 0
+            let empty = render([.network, .signal], compact: mode)
+            sample.signalBars = 4
+            let strong = render([.network, .signal], compact: mode)
+            func top(_ icon: NSImage) -> [CGFloat] {
+                let pixels = icon.representations.first { $0.pixelsHigh == 18 * scale } as! NSBitmapImageRep
+                return (0..<pixels.pixelsWide).map { x in
+                    (0 ..< 10 * scale).reduce(0) { $0 + (pixels.colorAt(x:x,y:$1)?.alphaComponent ?? 0) }
+                }
+            }
+            let label = top(strong)
+            precondition(label == top(empty) && label.contains(where: { $0 > 0 }))
+            let cols = alpha(all, scale)
+            precondition(cols.first == 0 && cols.last == 0)
+        }
         let pair = [MenuField.upload,.download]
         for unit in TrafficUnit.allCases {
             let first = render(pair,compact:mode,speed:rates,unit:unit)
